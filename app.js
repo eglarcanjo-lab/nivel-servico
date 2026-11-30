@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -86,12 +86,14 @@ async function save(store, obj) {
   const i = arr.findIndex((x) => x.id === obj.id);
   if (i >= 0) arr[i] = obj; else arr.push(obj);
   await dbPut(store, obj);
+  if (typeof agendarSync === 'function') agendarSync();
 }
 async function remove(store, id) {
   S[store] = S[store].filter((x) => x.id !== id);
   await dbDel(store, id);
   // guarda a exclusão para a sincronização entre aparelhos
   if (S.config) { S.config.excluidos = [...(S.config.excluidos || []), { s: store, id, em: new Date().toISOString() }].slice(-1000); await saveConfig(); }
+  if (typeof agendarSync === 'function') agendarSync();
 }
 async function saveConfig() { await dbPut('config', S.config); }
 
@@ -683,7 +685,7 @@ let thumbURLs = [];
 async function renderThumbs(el, v, canDel) {
   if (!el) return;
   thumbURLs.forEach((u) => URL.revokeObjectURL(u)); thumbURLs = [];
-  const fotos = (await Promise.all((v.fotos || []).map((id) => dbGet('fotos', id)))).filter(Boolean);
+  const fotos = (await Promise.all((v.fotos || []).map(async (id) => (await dbGet('fotos', id)) || fotoDaNuvem(id)))).filter(Boolean);
   el.innerHTML = fotos.map((f) => { const u = URL.createObjectURL(f.blob); thumbURLs.push(u); return `<div class="thumb"><img src="${u}" alt="Foto" data-view="${u}">${canDel ? `<button type="button" data-act="foto-del" data-id="${f.id}" aria-label="Excluir foto">×</button>` : ''}</div>`; }).join('');
 }
 
@@ -1199,8 +1201,9 @@ function viewCadastros() {
     ${listaTxt('materiais', 'Materiais e brindes (sugestões)', 'Um por linha. Aparecem como sugestão na aba Material da visita.')}
     ${listaTxt('focos', 'Focos do dia/turno', 'Um por linha. Aparecem como opções ao criar um compromisso.')}
     ${listaTxt('motivos', 'Motivos de dia interno', 'Um por linha. Ex.: reunião de quarta, relatórios…')}
+    ${cardNuvem()}
     <section class="card sync">
-      <header><h3>🔄 Sincronizar celular ↔ PC</h3></header>
+      <header><h3>🔄 Sincronizar celular ↔ PC (por arquivo)</h3></header>
       <span class="hint">No celular: <b>Enviar meus dados</b> e mande o arquivo para você (WhatsApp, Drive, e-mail). No PC: <b>Receber dados</b> e escolha o arquivo. Junta os dois sem apagar nada; vale a versão mais recente de cada registro. Funciona nos dois sentidos.</span>
       <div class="kv"><span class="muted">Último envio</span><b>${cfg().ultimoSync ? new Date(cfg().ultimoSync).toLocaleString('pt-BR') : 'nunca'}</b>
         <span class="muted">Último recebimento</span><b>${cfg().ultimoSyncRecebido ? new Date(cfg().ultimoSyncRecebido).toLocaleString('pt-BR') : 'nunca'}</b></div>
@@ -1739,6 +1742,215 @@ function textoRel() {
 }
 
 /* =========================================================================
+   NUVEM (Supabase) — sincronização automática entre celular e PC
+   - Funciona offline: tudo é salvo no aparelho; quando há sinal, envia e recebe.
+   - Vence o registro alterado por último. Exclusões também viajam.
+   - Base de clientes (CPF/CNPJ) NÃO vai para a nuvem.
+   ========================================================================= */
+const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
+const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
+const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm'];
+const nv = () => (S.config.nuvem = S.config.nuvem || {});
+const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
+const isoN = (x) => (x ? new Date(x).toISOString() : '');
+let syncState = { rodando: false, erro: '', pendente: false, ultimo: null };
+
+async function authFetch(path, body) {
+  const r = await fetch(NUVEM.url + path, { method: 'POST', headers: { apikey: NUVEM.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const m = j.msg || j.error_description || j.message || j.error || `Erro ${r.status}`;
+    const pt = { 'Invalid login credentials': 'e-mail ou senha incorretos', 'Email not confirmed': 'confirme seu e-mail (link enviado) antes de entrar', 'User already registered': 'este e-mail já tem conta: use Entrar' };
+    throw new Error(pt[m] || (/rate limit/i.test(m) ? 'muitas tentativas, aguarde alguns minutos' : /password/i.test(m) ? 'a senha precisa ter pelo menos 6 caracteres' : m));
+  }
+  return j;
+}
+async function guardarSessao(j) {
+  Object.assign(nv(), { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in || 3600) * 1000, user_id: j.user?.id || nv().user_id, email: j.user?.email || nv().email });
+  await saveConfig();
+}
+async function token() {
+  const n = nv();
+  if (!n.refresh_token) throw new Error('Não conectado');
+  if (n.access_token && n.expires_at - 60000 > Date.now()) return n.access_token;
+  const j = await authFetch('/auth/v1/token?grant_type=refresh_token', { refresh_token: n.refresh_token });
+  await guardarSessao(j);
+  return j.access_token;
+}
+async function api(path, opts = {}) {
+  const t = await token();
+  const r = await fetch(NUVEM.url + path, Object.assign({}, opts, { headers: Object.assign({ apikey: NUVEM.key, Authorization: `Bearer ${t}` }, opts.headers || {}) }));
+  if (!r.ok) { const tx = await r.text(); throw new Error(`${r.status}: ${tx.slice(0, 160)}`); }
+  return r;
+}
+
+async function nuvemEntrar(email, senha, criar) {
+  if (criar) {
+    const j = await authFetch('/auth/v1/signup', { email, password: senha });
+    if (!j.access_token) { alert(`Conta criada. Abra o e-mail enviado para ${email}, confirme no link e depois volte aqui e clique em Entrar.`); return false; }
+    await guardarSessao(j);
+  } else {
+    await guardarSessao(await authFetch('/auth/v1/token?grant_type=password', { email, password: senha }));
+  }
+  toast('Conectado à nuvem ☁️');
+  sincronizar(true);
+  return true;
+}
+async function nuvemSair() {
+  if (!confirm('Desconectar este aparelho da nuvem? Os dados continuam aqui, só param de sincronizar.')) return;
+  try { await api('/auth/v1/logout', { method: 'POST' }); } catch {}
+  S.config.nuvem = { email: nv().email }; await saveConfig(); render(); toast('Desconectado');
+}
+/* volta do link de confirmação do e-mail: #access_token=...&refresh_token=... */
+async function lerRetornoLogin() {
+  if (!location.hash.includes('access_token=')) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  await guardarSessao({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: Number(p.get('expires_in')) || 3600 });
+  try { const u = await (await api('/auth/v1/user')).json(); nv().user_id = u.id; nv().email = u.email; await saveConfig(); } catch {}
+  history.replaceState(null, '', location.pathname + '#/cadastros');
+  toast('E-mail confirmado. Conectado à nuvem ☁️');
+  return true;
+}
+
+/* Na primeira conexão de um aparelho, junta a equipe local com a da nuvem pelo nome
+   (evita "Helbert" duplicado com ids diferentes em cada aparelho). */
+async function unificarColab(remoto) {
+  const loc = S.colaboradores.find((k) => k.id !== remoto.id && k.tipo === remoto.tipo && norm(k.nome) === norm(remoto.nome));
+  if (!loc) return;
+  const de = loc.id, para = remoto.id;
+  for (const s of ['agenda', 'visitas', 'pendencias', 'planos', 'materiais', 'pdvs', 'pdvInfo']) {
+    for (const o of S[s]) {
+      let mudou = false;
+      for (const k of ['colabId', 'promotorId', 'ajusteColabId']) if (o[k] === de) { o[k] = para; mudou = true; }
+      if (mudou) { o.atualizado = new Date().toISOString(); await dbPut(s, o); }
+    }
+  }
+  S.colaboradores = S.colaboradores.filter((k) => k.id !== de); await dbDel('colaboradores', de);
+}
+
+async function baixar() {
+  const n = nv();
+  let desde = n.lastPull || '1970-01-01T00:00:00Z', total = 0, primeira = !n.lastPull;
+  for (;;) {
+    const r = await api(`/rest/v1/registros?select=store,id,data,deleted,atualizado,servidor_em&servidor_em=gt.${encodeURIComponent(desde)}&order=servidor_em.asc&limit=500`);
+    const rows = await r.json();
+    if (!rows.length) break;
+    for (const row of rows) {
+      desde = row.servidor_em;
+      const at = isoN(row.atualizado);
+      if (row.store === 'config' && row.id === 'listas') {
+        if (!row.deleted && at > (S.config.listasEm || '')) { for (const k of LISTAS) if (row.data?.[k] != null) S.config[k] = row.data[k]; S.config.listasEm = at; }
+        continue;
+      }
+      if (!CLOUD_STORES.includes(row.store)) continue;
+      const arr = S[row.store], i = arr.findIndex((x) => x.id === row.id), loc = i >= 0 ? arr[i] : null;
+      if (row.deleted) { if (loc && isoN(loc.atualizado) <= at) { arr.splice(i, 1); await dbDel(row.store, row.id); total++; } continue; }
+      if (row.store === 'colaboradores' && !loc) await unificarColab(row.data);
+      if (!loc || at > isoN(loc.atualizado)) {
+        const o = Object.assign({}, row.data, { atualizado: at });
+        const j = S[row.store].findIndex((x) => x.id === o.id);
+        if (j >= 0) S[row.store][j] = o; else S[row.store].push(o);
+        await dbPut(row.store, o); total++;
+      }
+    }
+    if (rows.length < 500) break;
+  }
+  if (primeira) {
+    // aparelho novo: descarta "RN 0x"/"Promotor 0x" sem uso se a nuvem já trouxe a equipe
+    const usados = new Set([...S.agenda, ...S.visitas, ...S.pdvs].flatMap((x) => [x.colabId, x.promotorId]).filter(Boolean));
+    for (const t of ['RN', 'PROM']) {
+      const reais = S.colaboradores.filter((k) => k.tipo === t && !/^(rn|promotor) \d+$/i.test(k.nome));
+      if (!reais.length) continue;
+      for (const k of S.colaboradores.filter((k) => k.tipo === t && /^(rn|promotor) \d+$/i.test(k.nome) && !usados.has(k.id))) {
+        S.colaboradores = S.colaboradores.filter((x) => x.id !== k.id); await dbDel('colaboradores', k.id);
+      }
+    }
+  }
+  n.lastPull = desde;
+  return total;
+}
+
+async function enviar() {
+  const n = nv(), corte = n.lastPush || '', agora = new Date().toISOString();
+  const rows = [];
+  for (const s of CLOUD_STORES) for (const o of S[s]) if (isoN(o.atualizado) > corte) rows.push({ store: s, id: o.id, data: o, deleted: false, atualizado: isoN(o.atualizado) });
+  for (const d of S.config.excluidos || []) if (CLOUD_STORES.includes(d.s) && d.em > corte) rows.push({ store: d.s, id: d.id, data: null, deleted: true, atualizado: d.em });
+  if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
+  for (let i = 0; i < rows.length; i += 400) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // fotos ainda não enviadas
+  let fotos = 0;
+  for (const f of await dbAll('fotos')) {
+    if (f.enviada) continue;
+    await api(`/storage/v1/object/fotos/${n.user_id}/${f.id}.jpg`, { method: 'POST', headers: { 'Content-Type': f.blob.type || 'image/jpeg', 'x-upsert': 'true' }, body: f.blob });
+    f.enviada = true; await dbPut('fotos', f); fotos++;
+  }
+  n.lastPush = agora;
+  return { registros: rows.length, fotos };
+}
+/* foto que existe na nuvem mas não neste aparelho: baixa na hora de mostrar */
+async function fotoDaNuvem(id) {
+  if (!nuvemOk() || !navigator.onLine) return null;
+  try {
+    const r = await api(`/storage/v1/object/authenticated/fotos/${nv().user_id}/${id}.jpg`);
+    const f = { id, blob: await r.blob(), enviada: true, criado: new Date().toISOString() };
+    await dbPut('fotos', f); return f;
+  } catch { return null; }
+}
+
+let syncTimer;
+function agendarSync(ms = 4000) { if (!nuvemOk()) return; syncState.pendente = true; desenharNuvem(); clearTimeout(syncTimer); syncTimer = setTimeout(() => sincronizar(), ms); }
+async function sincronizar(avisar) {
+  if (!nuvemOk() || syncState.rodando) return;
+  if (!navigator.onLine) { syncState.erro = ''; desenharNuvem(); return; }
+  syncState.rodando = true; syncState.erro = ''; desenharNuvem();
+  try {
+    const recebidos = await baixar();
+    const env = await enviar();
+    await saveConfig();
+    syncState.ultimo = new Date().toISOString(); syncState.pendente = false;
+    if (recebidos) { buildIndex(); if (!dlg.open) render(); }
+    if (avisar) toast(`Sincronizado ☁️ · ${recebidos} recebido(s), ${env.registros} enviado(s)${env.fotos ? `, ${env.fotos} foto(s)` : ''}`);
+  } catch (e) {
+    syncState.erro = e.message;
+    if (/refresh|invalid.*token|JWT/i.test(e.message)) { S.config.nuvem = { email: nv().email }; await saveConfig(); syncState.erro = 'Sessão expirada: entre de novo em Cadastros → Nuvem'; }
+    if (avisar) toast('Falha ao sincronizar: ' + syncState.erro);
+  } finally {
+    syncState.rodando = false; desenharNuvem();
+    if ($('#nuvem-card')) render();
+  }
+}
+function desenharNuvem() {
+  const el = $('#sync'); if (!el) return;
+  if (!nuvemOk()) { el.hidden = true; return; }
+  el.hidden = false;
+  const st = !navigator.onLine ? ['off', 'Sem sinal: salvo no aparelho, envia quando voltar'] : syncState.rodando ? ['run', 'Sincronizando…']
+    : syncState.erro ? ['err', 'Erro na sincronização: ' + syncState.erro] : syncState.pendente ? ['pend', 'Alterações aguardando envio'] : ['ok', `Sincronizado${syncState.ultimo ? ' às ' + hm(syncState.ultimo) : ''}`];
+  el.className = `sync ${st[0]}`; el.title = st[1]; el.setAttribute('aria-label', st[1]);
+}
+
+function cardNuvem() {
+  const n = nv();
+  if (!NUVEM.key || NUVEM.key.startsWith('__')) return '';
+  if (!nuvemOk()) return `<section class="card sync" id="nuvem-card">
+      <header><h3>☁️ Nuvem — sincronização automática</h3></header>
+      <span class="hint">Entre com o mesmo e-mail e senha no celular e no PC. A partir daí, o que você lançar num aparece no outro sozinho quando houver sinal. Sem sinal, tudo continua funcionando. A base de clientes não vai para a nuvem.</span>
+      <label>E-mail<input id="nv-email" type="email" autocomplete="username" value="${esc(n.email)}"></label>
+      <label>Senha<input id="nv-senha" type="password" autocomplete="current-password" minlength="6"></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="nv-entrar">Entrar</button><button data-act="nv-criar">Criar minha conta</button></div>
+      <span class="hint">Primeira vez: "Criar minha conta" (senha com 6+ caracteres), confirme no e-mail e depois "Entrar". Nos outros aparelhos, só "Entrar".</span>
+    </section>`;
+  return `<section class="card sync" id="nuvem-card">
+      <header><h3>☁️ Nuvem — conectado</h3></header>
+      <div class="kv"><span class="muted">Conta</span><b>${esc(n.email || '')}</b>
+        <span class="muted">Situação</span><b>${!navigator.onLine ? 'sem sinal (envia quando voltar)' : syncState.rodando ? 'sincronizando…' : syncState.erro ? '⚠️ ' + esc(syncState.erro) : 'em dia ✓'}</b>
+        <span class="muted">Última sincronização</span><b>${syncState.ultimo ? new Date(syncState.ultimo).toLocaleString('pt-BR') : n.lastPush ? new Date(n.lastPush).toLocaleString('pt-BR') : '—'}</b></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="nv-sync">Sincronizar agora</button><button class="ghost" data-act="nv-sair">Desconectar</button></div>
+    </section>`;
+}
+
+/* =========================================================================
    ROTEAMENTO E EVENTOS
    ========================================================================= */
 const ROUTES = { hoje: viewHoje, agenda: viewAgenda, pendencias: viewPendencias, relatorio: viewRelatorio, promotores: viewPromotores, cadastros: viewCadastros };
@@ -1831,9 +2043,14 @@ const ACTIONS = {
     const k = b.dataset.key;
     const vals = [...new Set($(`[data-list="${k}"]`).value.split('\n').map((s) => s.trim()).filter(Boolean))];
     if (!vals.length) { toast('A lista não pode ficar vazia'); return; }
-    S.config[k] = vals; await saveConfig(); toast('Lista salva');
+    S.config[k] = vals; S.config.listasEm = new Date().toISOString(); await saveConfig(); agendarSync(); toast('Lista salva');
   },
   'base-import': () => $('#basefile').click(),
+  'nv-entrar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || !p) { toast('Informe e-mail e senha'); return; } try { await nuvemEntrar(e, p, false); render(); } catch (err) { alert('Não foi possível entrar: ' + err.message); } },
+  'nv-criar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || p.length < 6) { toast('E-mail e senha com 6+ caracteres'); return; } try { await nuvemEntrar(e, p, true); render(); } catch (err) { alert('Não foi possível criar a conta: ' + err.message); } },
+  'nv-sync': () => sincronizar(true),
+  'nv-sair': nuvemSair,
+  'ir-nuvem': () => { location.hash = '#/cadastros'; },
   'csv-mat': () => exportCSV('mat'), 'csv-cad': () => exportCSV('cad'),
   'csv-rn': () => exportCSV('rn'), 'csv-prom': () => exportCSV('prom'), 'csv-pend': () => exportCSV('pend'), 'csv-planos': () => exportCSV('planos'),
   export: () => exportBackup(false),
@@ -1894,7 +2111,7 @@ document.addEventListener('change', async (e) => {
   if (t.dataset.entryField) {
     const a = S.agenda.find((x) => x.id === t.dataset.id); a[t.dataset.entryField] = t.value; await save('agenda', a); toast('Salvo'); return;
   }
-  if (t.dataset.cfg) { S.config[t.dataset.cfg] = Number(t.value) || 0; await saveConfig(); toast('Regra salva'); }
+  if (t.dataset.cfg) { S.config[t.dataset.cfg] = Number(t.value) || 0; S.config.listasEm = new Date().toISOString(); await saveConfig(); agendarSync(); toast('Regra salva'); }
 });
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
 
@@ -1902,8 +2119,10 @@ function netStatus() {
   const n = $('#net'); n.classList.toggle('off', !navigator.onLine);
   n.title = navigator.onLine ? 'Online' : 'Offline — tudo continua funcionando';
 }
-window.addEventListener('online', netStatus);
-window.addEventListener('offline', netStatus);
+window.addEventListener('online', () => { netStatus(); desenharNuvem(); sincronizar(); });
+window.addEventListener('offline', () => { netStatus(); desenharNuvem(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
+setInterval(() => { if (document.visibilityState === 'visible') sincronizar(); }, 120000);
 
 /* ---------- início ---------- */
 (async function init() {
@@ -1914,7 +2133,10 @@ window.addEventListener('offline', netStatus);
     return;
   }
   netStatus();
+  try { await lerRetornoLogin(); } catch {}
   render();
+  desenharNuvem();
+  sincronizar();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // quando chega versão nova do app, recarrega uma vez para usá-la

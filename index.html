@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <header class="top">
@@ -21,6 +21,7 @@
       <a href="#/promotores" data-r="promotores"><span class="ico">🛒</span><span>Promotores</span></a>
       <a href="#/cadastros" data-r="cadastros"><span class="ico">⚙️</span><span>Cadastros</span></a>
     </nav>
+    <button class="sync" id="sync" data-act="ir-nuvem" hidden aria-label="Nuvem"></button>
     <span class="net" id="net" title="Status da conexão"></span>
   </header>
   <div id="banner"></div>
@@ -28,6 +29,6 @@
   <dialog id="dlg"><form id="dlgform" novalidate></form></dialog>
   <dialog id="viewer" aria-label="Foto"><img alt="Foto ampliada"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

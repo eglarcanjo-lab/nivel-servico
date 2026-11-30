@@ -412,3 +412,15 @@ main > .card, main > .grid2, main > section { margin-bottom: 12px; }
 .cel { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 7px; font-weight: 700; font-size: 13px; font-style: normal; background: var(--surface-2); color: var(--muted); }
 .cel.ok { background: var(--ok-soft); color: var(--ok); }
 .cel.baixo { background: var(--warn-soft); color: var(--warn); }
+
+/* ===== v7: indicador da nuvem ===== */
+.sync { margin-left: auto; min-height: 0; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); font-size: 15px; line-height: 1; }
+.sync[hidden] { display: none; }
+.sync + .net { margin-left: 8px; }
+.sync.ok::before { content: '☁️'; }
+.sync.pend::before { content: '⏳'; }
+.sync.run::before { content: '🔄'; }
+.sync.off::before { content: '📴'; }
+.sync.err::before { content: '⚠️'; }
+.sync.err { border-color: var(--danger); }
+@media (min-width: 900px) { .sync { order: 3; } .sync + .net { order: 4; } }
