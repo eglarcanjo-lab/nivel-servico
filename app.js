@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '4';
+const APP_VERSION = '5';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -42,12 +42,12 @@ const PERIODOS = { 1: 'Semanal', 2: 'Quinzenal', 4: 'Mensal (a cada 4 sem.)' };
 const RESP = ['Sim', 'Não', 'N/A'];
 
 /* ---------- banco local (IndexedDB) ---------- */
-const STORES = ['colaboradores', 'pdvs', 'agenda', 'config', 'clientes', 'pdvInfo', 'visitas', 'pendencias', 'planos', 'fotos'];
+const STORES = ['colaboradores', 'pdvs', 'agenda', 'config', 'clientes', 'pdvInfo', 'visitas', 'pendencias', 'planos', 'fotos', 'materiais', 'notas'];
 const MEM_STORES = STORES.filter((s) => s !== 'config' && s !== 'fotos'); // ficam em memória
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('nivel-servico', 2);
+    const r = indexedDB.open('nivel-servico', 3);
     r.onupgradeneeded = () => {
       const d = r.result;
       for (const s of STORES) {
@@ -90,6 +90,8 @@ async function save(store, obj) {
 async function remove(store, id) {
   S[store] = S[store].filter((x) => x.id !== id);
   await dbDel(store, id);
+  // guarda a exclusão para a sincronização entre aparelhos
+  if (S.config) { S.config.excluidos = [...(S.config.excluidos || []), { s: store, id, em: new Date().toISOString() }].slice(-1000); await saveConfig(); }
 }
 async function saveConfig() { await dbPut('config', S.config); }
 
@@ -101,6 +103,8 @@ const DEFAULT_CFG = {
   tiposCT: ['Comodato', 'Acordo Comercial', 'Bonificação', 'Material de PDV', 'Visibilidade / Espaço', 'Outro'],
   minExec: 100,   // % mínimo para visita RN/independente contar como "Executado"
   minPdvsRN: 10,  // dia com RN conta se visitar MAIS DE N PDVs
+  npsDims: ['Visita do RN', 'Disponibilidade de Produtos', 'Qualidade na Entrega'],
+  materiais: ['Porta-cervejas', 'Porta-guardanapos', 'Avental', 'Cervegela', 'Bandô', 'Cardápio', 'Cartazete', 'Menu', 'Faixa', 'Jogo de mesa', 'Ombrelone', 'Brinde'],
 };
 const cfg = () => S.config;
 
@@ -175,7 +179,7 @@ const ui = Object.assign({ promId: null, promTab: 'agenda', pendTab: 'pend', pen
   try { return JSON.parse(localStorage.getItem('ns-ui') || '{}'); } catch { return {}; }
 })());
 Object.assign(ui, { week: monday(today()), busca: '', pendBusca: '', baseBusca: '' });
-const saveUI = () => { try { localStorage.setItem('ns-ui', JSON.stringify({ promId: ui.promId, promTab: ui.promTab, pendTab: ui.pendTab, pendFiltro: ui.pendFiltro })); } catch {} };
+const saveUI = () => { try { localStorage.setItem('ns-ui', JSON.stringify({ promId: ui.promId, promTab: ui.promTab, pendTab: ui.pendTab, pendFiltro: ui.pendFiltro, relMode: ui.relMode })); } catch {} };
 
 /* ---------- feedback ---------- */
 let toastT;
@@ -246,6 +250,8 @@ function viewHoje() {
     <div class="ctas">
       <button class="primary" data-act="new-entry" data-date="${d}" data-turno="${turnoAgora}" data-tipo="IND" data-go="1">▶ Rota independente agora</button>
       <button data-act="new-entry" data-date="${d}" data-turno="${turnoAgora}" data-go="1">+ Outro compromisso hoje</button>
+      <a class="btnlink" href="#/relatorio" data-act="rel-ir" data-m="dia">📊 Relatório do dia</a>
+      <a class="btnlink" href="#/relatorio" data-act="rel-ir" data-m="semana">📈 Relatório da semana</a>
     </div>`;
 }
 
@@ -296,7 +302,7 @@ function routeSection(a) {
       <div class="kpi"><b>${vs.length}</b><span>PDVs visitados</span>${meta}</div>
       <div class="kpi"><b>${ex}</b><span>Executados</span><small>${vs.length ? pctTxt(ex / vs.length) : '—'}</small></div>
       <div class="kpi"><b>${pend.filter((p) => !p.resolvida).length}</b><span>Pendências abertas</span><small>${pend.length} lançada(s)</small></div>
-      <div class="kpi"><b>${ct}</b><span>Possível CT</span></div>
+      <div class="kpi"><b>${(() => { const m = vs.map(npsMedia).filter((x) => x != null); return m.length ? (m.reduce((a, b) => a + b, 0) / m.length).toFixed(1) : '—'; })()}</b><span>NPS médio (1–5)</span><small>${vs.filter((v) => npsMedia(v) != null).length} respondido(s) · ${ct} possível CT</small></div>
     </div>
     <button class="primary wide" data-act="visita-add" data-agenda="${a.id}">+ Registrar PDV visitado</button>
     ${vs.length ? `<div class="vlist">${vs.map(visitCard).join('')}</div>` : '<div class="empty">Nenhum PDV registrado ainda.</div>'}`;
@@ -306,8 +312,9 @@ function visitCard(v) {
   const p = execPct(v.itens);
   const np = S.pendencias.filter((x) => x.visitaId === v.id).length;
   return `<button class="vcard" data-act="visita-edit" data-id="${v.id}">
-    <span class="main"><b>${esc(v.nome)}</b><small>${esc(v.codigo)} · ${esc(v.hora)}${v.possivelCT === 'Sim' ? ' · CT' : ''}</small></span>
+    <span class="main"><b>${esc(v.nome)}</b><small>${esc(v.codigo)}${v.hora ? ' · ' + esc(v.hora) : ''}${v.possivelCT === 'Sim' ? ' · CT' : ''}</small></span>
     <span class="icons">${v.fotos?.length ? `📷${v.fotos.length}` : ''} ${np ? `⚠️${np}` : ''} ${geo(v.codigo) ? '📍' : ''}</span>
+    ${npsMedia(v) != null ? `<span class="pct ${npsClass(npsMedia(v))}" title="NPS médio">★${npsMedia(v).toFixed(1)}</span>` : ''}
     <span class="pct ${pctClass(p, v.tipo)}">${pctTxt(p)}</span>
   </button>`;
 }
@@ -336,7 +343,7 @@ function planoItem(p) {
   const late = !p.feito && p.prazo && p.prazo < today();
   return `<div class="check ${p.feito ? 'done' : ''}">
     <input type="checkbox" data-plano="${p.id}" ${p.feito ? 'checked' : ''} aria-label="Concluído">
-    <span class="txt"><b>${esc(p.acao)}</b><small>${p.resp ? esc(p.resp) + ' · ' : ''}${p.prazo ? `<span class="${late ? 'late' : ''}">prazo ${fmtBR(p.prazo)}</span>` : 'sem prazo'}${p.feito && p.feitoEm ? ` · feito ${fmtBR(p.feitoEm)}` : ''}${p.origem ? ' · ' + esc(p.origem) : ''}</small></span>
+    <span class="txt"><b>${esc(p.acao)}</b><small>${p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : ''}${p.resp ? esc(p.resp) + ' · ' : ''}${p.prazo ? `<span class="${late ? 'late' : ''}">prazo ${fmtBR(p.prazo)}</span>` : 'sem prazo'}${p.feito && p.feitoEm ? ` · feito ${fmtBR(p.feitoEm)}` : ''}${p.origem ? ' · ' + esc(p.origem) : ''}</small></span>
     <button class="icon sm danger" data-act="plano-del" data-id="${p.id}" aria-label="Excluir">×</button>
   </div>`;
 }
@@ -418,9 +425,10 @@ function geoBlock(cod) {
   const g = geo(cod);
   if (!g) return `<button type="button" class="geo-btn" data-act="geo-save" data-cod="${esc(cod)}">📍 Marcar minha localização atual como local deste PDV</button>`;
   const ll = `${g.lat},${g.lng}`;
-  return `<div class="geo ok"><span>📍 Local salvo em ${new Date(g.geoEm).toLocaleDateString('pt-BR')} <small>(±${Math.round(g.acc || 0)} m)</small></span>
+  return `<div class="geo ok"><span>📍 Local salvo em ${new Date(g.geoEm).toLocaleDateString('pt-BR')} <small>(±${Math.round(g.acc || 0)} m)</small><br><code>${ll}</code></span>
     <span class="geo-links"><a href="https://www.google.com/maps/search/?api=1&query=${ll}" target="_blank" rel="noopener">Ver no mapa</a>
     <a href="https://www.google.com/maps/dir/?api=1&destination=${ll}" target="_blank" rel="noopener">Como chegar</a>
+    <button type="button" class="sm ghost" data-act="geo-copy" data-ll="${ll}">Copiar</button>
     <button type="button" class="sm ghost" data-act="geo-save" data-cod="${esc(cod)}">Atualizar</button></span></div>`;
 }
 
@@ -439,68 +447,186 @@ function pendItem(p, comPdv) {
   </div>`;
 }
 
+const VTABS = { exec: 'Execução', nps: 'NPS', cad: 'Cadastro', mat: 'Material', pend: 'Pendências e fotos' };
+const npsMedia = (v) => { const xs = Object.values(v?.nps || {}).filter((n) => n >= 1); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+const npsClass = (m) => (m == null ? '' : m >= 4 ? 'good' : m >= 3 ? 'mid' : 'bad');
+const pdvInfo = (cod) => S.pdvInfo.find((x) => x.id === normCod(cod));
+
+function matItem(m, comPdv) {
+  return `<div class="check ${m.entregue ? 'done' : ''}">
+    <input type="checkbox" data-mat="${m.id}" ${m.entregue ? 'checked' : ''} aria-label="Entregue">
+    <span class="txt"><b>${esc(m.qtd > 1 ? `${m.qtd}× ` : '')}${esc(m.item)}</b><small>${comPdv === true ? `<a href="#" data-act="pdv-detail" data-cod="${esc(m.codigo)}">${esc(m.nomePdv || m.codigo)}</a> · ` : ''}${m.entregue ? `entregue ${fmtBR(m.entregueEm)}` : `pendente desde ${fmtBR(m.data)}`}${m.obs ? ' · ' + esc(m.obs) : ''}</small></span>
+    <button type="button" class="icon sm danger" data-act="mat-del" data-id="${m.id}" aria-label="Excluir">×</button>
+  </div>`;
+}
+
 function openVisita(id) {
   const v = S.visitas.find((x) => x.id === id);
   if (!v) return;
+  v.nps = v.nps || {};
   const c = cliente(v.codigo);
-  const tipos = cfg().tiposCT;
+  const tipos = cfg().tiposCT, dims = cfg().npsDims;
+  const info = () => pdvInfo(v.codigo) || {};
+  const tab = VTABS[ui.vtab] ? ui.vtab : 'exec';
+  const matBlock = () => {
+    const ms = S.materiais.filter((m) => m.codigo === v.codigo).sort((a, b) => a.entregue - b.entregue || (b.data || '').localeCompare(a.data || ''));
+    return ms.length ? `<div class="checks">${ms.map(matItem).join('')}</div>` : '<span class="hint">Nenhum material lançado para este PDV.</span>';
+  };
+  const planBlock = () => {
+    const ps = S.planos.filter((p) => p.visitaId === v.id).sort(planoSort);
+    return ps.length ? `<div class="checks">${ps.map(planoItem).join('')}</div>` : '';
+  };
+  const i0 = info();
   const html = `<div class="vhead"><h2>${esc(v.nome)}</h2>
-      <small>${esc(v.codigo)}${c ? ` · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(c.categoria)}` : ''} · ${esc(v.hora)}</small>
+      <small>${esc(v.codigo)}${c ? ` · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(c.categoria)}` : ''}${v.hora ? ' · ' + esc(v.hora) : ''} · ${esc(TIPOS[v.tipo])}</small>
       ${/^SEM-/i.test(v.codigo) ? `<div class="banner" style="margin:6px 0 0">Registrado sem código.<button type="button" class="sm" data-act="relink">Informar código</button></div>` : ''}</div>
-    <div id="v-geo">${geoBlock(v.codigo)}</div>
-    <fieldset class="ckset"><legend>Execução <b id="v-pct" class="pct"></b></legend>
-      <div class="ck-tools"><button type="button" class="sm" data-act="all-sim">Tudo Sim</button></div>
-      ${v.itens.map((it, i) => `<div class="ck"><span>${esc(it.n)}</span><div class="seg3">${RESP.map((r) => `<label><input type="radio" name="it${i}" value="${r}" ${it.r === r ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></div>`).join('')}
-    </fieldset>
-    ${v.tipo !== 'PROM' ? `<fieldset class="ckset"><legend>Check list geral</legend>
-      <div class="ck"><span>PDV aderido</span><div class="seg3">${radiosList('aderido', ['Sim', 'Não'], v.aderido)}</div></div>
-      <div class="ck"><span>Possível CT</span><div class="seg3">${radiosList('possivelCT', ['Sim', 'Não'], v.possivelCT)}</div></div>
-      <label id="v-tipoct" ${v.possivelCT === 'Sim' ? '' : 'hidden'}>Tipo de CT<select name="tipoCT">${options(tipos.map((t) => ({ v: t, t })), v.tipoCT, 'Escolha…')}</select></label>
-    </fieldset>` : ''}
-    <fieldset class="ckset"><legend>Pendências do PDV</legend><div id="v-pend">${pendBlock(v.codigo, v)}</div></fieldset>
-    <fieldset class="ckset"><legend>Fotos</legend>
-      <div id="v-fotos" class="thumbs"></div>
-      <label class="filebtn"><input type="file" accept="image/*" multiple name="fotos"><span>📷 Tirar / anexar fotos</span></label>
-    </fieldset>
-    <label>${v.tipo === 'PROM' ? 'Ocorrência / Observação' : 'Observações'}<textarea name="obs" rows="3">${esc(v.obs)}</textarea></label>
-    <div class="dlg-actions"><button type="button" class="danger" data-act="visita-del">Excluir visita</button><span class="sp"></span>
+    <div class="vtabs" role="tablist">${Object.entries(VTABS).map(([k, t]) => `<button type="button" role="tab" class="${k === tab ? 'on' : ''}" data-act="vtab" data-t="${k}">${t}<span class="dot" id="dot-${k}"></span></button>`).join('')}</div>
+
+    <section class="vtab" data-t="exec" ${tab === 'exec' ? '' : 'hidden'}>
+      <div id="v-geo">${geoBlock(v.codigo)}</div>
+      <fieldset class="ckset"><legend>Execução ${v.tipo === 'PROM' ? '(promotor)' : '(RN)'} <b id="v-pct" class="pct"></b></legend>
+        <div class="ck-tools"><button type="button" class="sm" data-act="all-sim">Tudo Sim</button></div>
+        ${v.itens.map((it, i) => `<div class="ck"><span>${esc(it.n)}</span><div class="seg3">${RESP.map((r) => `<label><input type="radio" name="it${i}" value="${r}" ${it.r === r ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></div>`).join('')}
+      </fieldset>
+      ${v.tipo !== 'PROM' ? `<fieldset class="ckset"><legend>Check list geral</legend>
+        <div class="ck"><span>PDV aderido</span><div class="seg3">${radiosList('aderido', ['Sim', 'Não'], v.aderido)}</div></div>
+        <div class="ck"><span>Possível CT</span><div class="seg3">${radiosList('possivelCT', ['Sim', 'Não'], v.possivelCT)}</div></div>
+        <label id="v-tipoct" ${v.possivelCT === 'Sim' ? '' : 'hidden'}>Tipo de CT<select name="tipoCT">${options(tipos.map((t) => ({ v: t, t })), v.tipoCT, 'Escolha…')}</select></label>
+      </fieldset>` : ''}
+    </section>
+
+    <section class="vtab" data-t="nps" ${tab === 'nps' ? '' : 'hidden'}>
+      <p class="hint" style="margin:0">Satisfação do cliente de 1 (muito insatisfeito) a 5 (muito satisfeito). <b id="v-nps" class="pct"></b></p>
+      ${dims.map((d, i) => `<div class="nps-row"><span>${esc(d)}</span><div class="nps5">${[1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="nps${i}" value="${n}" ${Number(v.nps[d]) === n ? 'checked' : ''}><span class="n${n}">${n}</span></label>`).join('')}</div></div>`).join('')}
+      <label>Observação do NPS<textarea name="npsObs" rows="3" placeholder="O que o cliente falou…">${esc(v.npsObs)}</textarea></label>
+      <fieldset class="ckset"><legend>Plano de ação</legend>
+        <div id="v-planos">${planBlock()}</div>
+        <div class="addrow"><input id="nps-plano" placeholder="Ação para melhorar a satisfação…"><input id="nps-prazo" type="date" aria-label="Prazo" style="max-width:150px"><button type="button" data-act="nps-plano-add">Adicionar</button></div>
+      </fieldset>
+    </section>
+
+    <section class="vtab" data-t="cad" ${tab === 'cad' ? '' : 'hidden'}>
+      <p class="hint" style="margin:0">Dados para ajuste de cadastro. Ficam salvos no PDV e aparecem no relatório.</p>
+      ${c ? `<div class="kv"><span class="muted">Telefone na base</span><span>${esc(c.telefone) || '—'}</span><span class="muted">Endereço na base</span><span>${esc([c.endereco, c.complemento, c.bairro, c.cidade].filter(Boolean).join(' · '))}</span></div>` : ''}
+      <label>Telefone atualizado<input name="cad_tel" type="tel" inputmode="tel" value="${esc(i0.telefone)}" placeholder="(83) 9 0000-0000"></label>
+      <label>Melhor horário de entrega<input name="cad_hora" value="${esc(i0.horarioEntrega)}" placeholder="Ex.: 8h às 11h / depois das 14h"></label>
+      <label>Observação do cadastro<textarea name="cad_obs" rows="3" placeholder="Ponto de referência, responsável, ajuste de endereço…">${esc(i0.obsCadastro)}</textarea></label>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="cad_feito" ${i0.ajusteFeito ? 'checked' : ''}> Ajuste já feito no sistema</label>
+    </section>
+
+    <section class="vtab" data-t="mat" ${tab === 'mat' ? '' : 'hidden'}>
+      <p class="hint" style="margin:0">Material de PDV ou brinde: marque a caixa quando estiver entregue.</p>
+      <div id="v-mat">${matBlock()}</div>
+      <div class="matadd">
+        <input id="mat-item" list="dl-mat" placeholder="Material / brinde">
+        <input id="mat-qtd" type="number" min="1" value="1" inputmode="numeric" aria-label="Quantidade">
+        <div class="seg"><label><input type="radio" name="mat_st" value="ok" checked><span>Entregue</span></label><label><input type="radio" name="mat_st" value="pend"><span>A enviar</span></label></div>
+        <button type="button" data-act="mat-add">Adicionar</button>
+      </div>
+      <datalist id="dl-mat">${cfg().materiais.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+    </section>
+
+    <section class="vtab" data-t="pend" ${tab === 'pend' ? '' : 'hidden'}>
+      <fieldset class="ckset"><legend>Pendências do PDV</legend><div id="v-pend">${pendBlock(v.codigo, v)}</div></fieldset>
+      <fieldset class="ckset"><legend>Fotos</legend>
+        <div id="v-fotos" class="thumbs"></div>
+        <label class="filebtn"><input type="file" accept="image/*" multiple name="fotos"><span>📷 Tirar / anexar fotos</span></label>
+      </fieldset>
+      <label>${v.tipo === 'PROM' ? 'Ocorrência / Observação' : 'Observações da visita'}<textarea name="obs" rows="3">${esc(v.obs)}</textarea></label>
+    </section>
+
+    <div class="dlg-actions"><button type="button" class="danger" data-act="visita-del">Excluir</button><span class="sp"></span>
       <span class="hint">Salvo automaticamente</span><button type="button" class="primary" data-act="close">Concluir</button></div>`;
 
-  const updPct = () => { const p = execPct(v.itens); const el = $('#v-pct'); if (el) { el.textContent = p == null ? '' : `${pctTxt(p)} ${isExec(v) ? '· Executado' : '· Não executado'}`; el.className = `pct ${pctClass(p, v.tipo)}`; } };
+  const dots = () => {
+    const set = (k, on) => { const d = $(`#dot-${k}`); if (d) d.classList.toggle('on', !!on); };
+    set('exec', v.itens.some((i) => i.r)); set('nps', Object.keys(v.nps).length);
+    const i = info(); set('cad', i.telefone || i.horarioEntrega || i.obsCadastro);
+    set('mat', S.materiais.some((m) => m.visitaId === v.id)); set('pend', v.obs || v.fotos?.length || S.pendencias.some((p) => p.visitaId === v.id));
+  };
+  const upd = () => {
+    const p = execPct(v.itens); const el = $('#v-pct');
+    if (el) { el.textContent = p == null ? '' : `${pctTxt(p)} ${isExec(v) ? '· Executado' : '· Não executado'}`; el.className = `pct ${pctClass(p, v.tipo)}`; }
+    const m = npsMedia(v); const en = $('#v-nps');
+    if (en) { en.textContent = m == null ? '' : `média ${m.toFixed(1)}`; en.className = `pct ${npsClass(m)}`; }
+    dots();
+  };
   const saveV = async () => {
     const fd = new FormData(dform);
     v.itens.forEach((it, i) => { it.r = fd.get(`it${i}`) || ''; });
     if (v.tipo !== 'PROM') { v.aderido = fd.get('aderido') || ''; v.possivelCT = fd.get('possivelCT') || ''; v.tipoCT = v.possivelCT === 'Sim' ? (fd.get('tipoCT') || '') : ''; }
+    const nps = {}; dims.forEach((d, i) => { const n = Number(fd.get(`nps${i}`)); if (n) nps[d] = n; });
+    v.nps = Object.assign({}, Object.fromEntries(Object.entries(v.nps).filter(([k]) => !dims.includes(k))), nps);
+    v.npsObs = (fd.get('npsObs') || '').trim();
     v.obs = (fd.get('obs') || '').trim();
-    await save('visitas', v); updPct();
+    await save('visitas', v); upd();
+  };
+  const saveCad = async () => {
+    const fd = new FormData(dform);
+    const it = Object.assign({ id: normCod(v.codigo) }, info());
+    const antes = `${it.telefone || ''}|${it.horarioEntrega || ''}|${it.obsCadastro || ''}`;
+    it.telefone = (fd.get('cad_tel') || '').trim(); it.horarioEntrega = (fd.get('cad_hora') || '').trim(); it.obsCadastro = (fd.get('cad_obs') || '').trim();
+    const feito = fd.get('cad_feito') === 'on';
+    if (`${it.telefone}|${it.horarioEntrega}|${it.obsCadastro}` !== antes) { it.ajusteEm = v.data; it.ajusteVisitaId = v.id; it.ajusteColabId = v.colabId; if (!feito) it.ajusteFeito = false; }
+    if (feito !== !!it.ajusteFeito) { it.ajusteFeito = feito; it.ajusteFeitoEm = feito ? today() : null; }
+    it.nomePdv = v.nome;
+    await save('pdvInfo', it); dots();
   };
   const refresh = () => {
     const p = $('#v-pend'); if (p) p.innerHTML = pendBlock(v.codigo, v);
     const g = $('#v-geo'); if (g) g.innerHTML = geoBlock(v.codigo);
+    const m = $('#v-mat'); if (m) m.innerHTML = matBlock();
+    const pl = $('#v-planos'); if (pl) pl.innerHTML = planBlock();
+    dots();
   };
   const addPend = async () => {
     const inp = $('#pend-new'); const t = inp?.value.trim(); if (!t) return;
     await save('pendencias', { id: uid(), codigo: v.codigo, nomePdv: v.nome, descricao: t, criada: v.data, visitaId: v.id, agendaId: v.agendaId, colabId: v.colabId, tipo: v.tipo, resolvida: false, resolvidaEm: null });
     refresh(); $('#pend-new')?.focus(); toast('Pendência adicionada');
   };
-  let obsT;
+  const addMat = async () => {
+    const item = $('#mat-item')?.value.trim(); if (!item) { toast('Informe o material ou brinde'); $('#mat-item')?.focus(); return; }
+    const ok = dform.querySelector('[name="mat_st"]:checked')?.value !== 'pend';
+    await save('materiais', { id: uid(), codigo: v.codigo, nomePdv: v.nome, visitaId: v.id, agendaId: v.agendaId, colabId: v.colabId, data: v.data, item, qtd: Math.max(1, Number($('#mat-qtd').value) || 1), entregue: ok, entregueEm: ok ? v.data : null, obs: '' });
+    $('#mat-item').value = ''; $('#mat-qtd').value = 1; refresh(); toast(ok ? 'Material registrado como entregue' : 'Material pendente de envio');
+  };
+  const addNpsPlano = async () => {
+    const acao = $('#nps-plano')?.value.trim(); if (!acao) { toast('Descreva o plano de ação'); return; }
+    await save('planos', { id: uid(), agendaId: v.agendaId, visitaId: v.id, codigo: v.codigo, nomePdv: v.nome, data: v.data, acao, resp: '', prazo: $('#nps-prazo').value || '', feito: false, feitoEm: null, origem: `NPS · ${v.nome}` });
+    $('#nps-plano').value = ''; refresh(); toast('Plano de ação adicionado');
+  };
+  let txtT;
   openDialog(html, {
     onOpen(f) {
-      updPct(); renderThumbs($('#v-fotos', f), v, true);
-      $('[name="obs"]', f).addEventListener('input', () => { clearTimeout(obsT); obsT = setTimeout(saveV, 600); });
+      upd(); renderThumbs($('#v-fotos', f), v, true);
+      for (const n of ['obs', 'npsObs']) $(`[name="${n}"]`, f).addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(saveV, 600); });
+      for (const n of ['cad_tel', 'cad_hora', 'cad_obs']) $(`[name="${n}"]`, f).addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(saveCad, 600); });
     },
     async onChange(f, e) {
       const n = e.target.name;
-      if (e.target.dataset.pend) return; // tratado globalmente
-      if (n === 'fotos') { await addFotos(e.target.files, v); e.target.value = ''; return; }
+      if (e.target.dataset.pend || e.target.dataset.mat || e.target.dataset.plano || n === 'mat_st') return; // tratados globalmente
+      if (n === 'fotos') { await addFotos(e.target.files, v); e.target.value = ''; dots(); return; }
+      if (n?.startsWith('cad_')) { await saveCad(); return; }
       if (n === 'possivelCT') $('#v-tipoct', f).hidden = e.target.value !== 'Sim';
       if (n) await saveV();
     },
-    onSubmit() { if (document.activeElement?.id === 'pend-new') addPend(); return false; },
+    onSubmit() {
+      const id = document.activeElement?.id;
+      if (id === 'pend-new') addPend(); else if (id === 'mat-item' || id === 'mat-qtd') addMat(); else if (id === 'nps-plano') addNpsPlano();
+      return false;
+    },
     refresh,
     actions: {
+      vtab: (b) => {
+        ui.vtab = b.dataset.t;
+        dform.querySelectorAll('.vtab').forEach((s) => { s.hidden = s.dataset.t !== ui.vtab; });
+        dform.querySelectorAll('.vtabs button').forEach((x) => x.classList.toggle('on', x === b));
+        b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      },
       'all-sim': async () => { dform.querySelectorAll('.ckset .seg3 input[value="Sim"]').forEach((r) => { if (/^it\d+$/.test(r.name)) r.checked = true; }); await saveV(); },
       'pend-add': addPend,
+      'mat-add': addMat,
+      'nps-plano-add': addNpsPlano,
       relink: async () => {
         const novo = prompt(`Código do PDV "${v.nome}":`, '');
         if (novo == null) return;
@@ -509,15 +635,15 @@ function openVisita(id) {
       'foto-del': async (b) => {
         if (!confirm('Excluir esta foto?')) return;
         await dbDel('fotos', b.dataset.id); v.fotos = v.fotos.filter((x) => x !== b.dataset.id); await save('visitas', v);
-        renderThumbs($('#v-fotos'), v, true);
+        renderThumbs($('#v-fotos'), v, true); dots();
       },
       'visita-del': async () => {
-        if (!confirm(`Excluir a visita em ${v.nome}? As fotos dela também serão apagadas (as pendências continuam).`)) return;
+        if (!confirm(`Excluir a visita em ${v.nome}? As fotos dela também serão apagadas (pendências, materiais e planos continuam).`)) return;
         for (const fid of v.fotos || []) await dbDel('fotos', fid);
         await remove('visitas', v.id); closeDialog(); toast('Visita excluída');
       },
     },
-    async onClose() { clearTimeout(obsT); render(); },
+    async onClose() { clearTimeout(txtT); render(); },
   });
 }
 
@@ -795,13 +921,20 @@ async function copyWeek() {
 function viewPendencias() {
   const tabs = `<div class="tabs" role="tablist">
     <button class="${ui.pendTab === 'pend' ? 'on' : ''}" data-act="pend-tab" data-tab="pend">Pendências de PDV (${S.pendencias.filter((p) => !p.resolvida).length})</button>
-    <button class="${ui.pendTab === 'planos' ? 'on' : ''}" data-act="pend-tab" data-tab="planos">Planos de ação (${S.planos.filter((p) => !p.feito).length})</button></div>`;
+    <button class="${ui.pendTab === 'planos' ? 'on' : ''}" data-act="pend-tab" data-tab="planos">Planos de ação (${S.planos.filter((p) => !p.feito).length})</button>
+    <button class="${ui.pendTab === 'mat' ? 'on' : ''}" data-act="pend-tab" data-tab="mat">Material a enviar (${S.materiais.filter((m) => !m.entregue).length})</button></div>`;
   const filtro = `<div class="toolbar">
     <input class="search" type="search" placeholder="Buscar…" value="${esc(ui.pendBusca)}" data-input="pendBusca">
     <div class="tabs" style="margin:0">${['abertas', 'resolvidas', 'todas'].map((f) => `<button class="${ui.pendFiltro === f ? 'on' : ''}" data-act="pend-filtro" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div></div>`;
   const q = norm(ui.pendBusca);
+  if (ui.pendTab === 'mat') {
+    const list = S.materiais.filter((m) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!m.entregue) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
+      .sort((a, b) => a.entregue - b.entregue || (b.data || '').localeCompare(a.data || ''));
+    return tabs + filtro + `<p class="hint">Material de PDV e brindes lançados nas visitas. "Abertas" = pendentes de envio; marque quando entregar.</p>`
+      + (list.length ? `<div class="checks card">${list.map((m) => matItem(m, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
+  }
   if (ui.pendTab === 'planos') {
-    const list = S.planos.filter((p) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!p.feito) && (!q || norm(`${p.acao} ${p.resp} ${p.origem}`).includes(q))).sort(planoSort);
+    const list = S.planos.filter((p) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!p.feito) && (!q || norm(`${p.acao} ${p.resp} ${p.origem} ${p.nomePdv || ''}`).includes(q))).sort(planoSort);
     return tabs + filtro + `<div class="addplano card">
         <input id="pa-acao" placeholder="Novo plano de ação"><input id="pa-resp" placeholder="Responsável"><input id="pa-prazo" type="date" aria-label="Prazo">
         <button data-act="plano-add">Adicionar</button></div>`
@@ -1054,8 +1187,21 @@ function viewCadastros() {
     ${listaTxt('checkRN', 'Check list de execução — RN / independente', 'Um item por linha. Mudou o trimestre? Ajuste aqui. Visitas antigas mantêm os itens da época.')}
     ${listaTxt('checkPROM', 'Check list — Promotor', 'Um item por linha. Em "Sem Ruptura", responda Sim quando NÃO houver ruptura.')}
     ${listaTxt('tiposCT', 'Tipos de CT (Possível CT)', 'Um por linha.')}
+    ${listaTxt('npsDims', 'Perguntas do NPS (nota 1 a 5)', 'Uma por linha. Ex.: Visita do RN, Disponibilidade de Produtos, Qualidade na Entrega.')}
+    ${listaTxt('materiais', 'Materiais e brindes (sugestões)', 'Um por linha. Aparecem como sugestão na aba Material da visita.')}
     ${listaTxt('focos', 'Focos do dia/turno', 'Um por linha. Aparecem como opções ao criar um compromisso.')}
     ${listaTxt('motivos', 'Motivos de dia interno', 'Um por linha. Ex.: reunião de quarta, relatórios…')}
+    <section class="card sync">
+      <header><h3>🔄 Sincronizar celular ↔ PC</h3></header>
+      <span class="hint">No celular: <b>Enviar meus dados</b> e mande o arquivo para você (WhatsApp, Drive, e-mail). No PC: <b>Receber dados</b> e escolha o arquivo. Junta os dois sem apagar nada; vale a versão mais recente de cada registro. Funciona nos dois sentidos.</span>
+      <div class="kv"><span class="muted">Último envio</span><b>${cfg().ultimoSync ? new Date(cfg().ultimoSync).toLocaleString('pt-BR') : 'nunca'}</b>
+        <span class="muted">Último recebimento</span><b>${cfg().ultimoSyncRecebido ? new Date(cfg().ultimoSyncRecebido).toLocaleString('pt-BR') : 'nunca'}</b></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary" data-act="sync-export">Enviar meus dados</button>
+        <button data-act="sync-export-fotos">Enviar com fotos (45 dias)</button>
+        <button data-act="import">Receber dados</button>
+      </div>
+    </section>
     <section class="card">
       <header><h3>Exportar para planilha</h3></header>
       <span class="hint">Arquivos CSV no mesmo esquema da planilha "Agenda Rota" — abrem direto no Excel.</span>
@@ -1065,6 +1211,8 @@ function viewCadastros() {
         <button data-act="csv-prom">Visitas promotores</button>
         <button data-act="csv-pend">Pendências</button>
         <button data-act="csv-planos">Planos de ação</button>
+        <button data-act="csv-mat">Materiais / brindes</button>
+        <button data-act="csv-cad">Ajustes de cadastro</button>
       </div>
     </section>
     <section class="card">
@@ -1140,22 +1288,33 @@ async function exportCSV(kind) {
     const vs = S.visitas.filter((v) => inP(v.data) && (isP ? v.tipo === 'PROM' : v.tipo !== 'PROM')).sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
     const itens = [...new Set([...(isP ? cfg().checkPROM : cfg().checkRN), ...vs.flatMap((v) => v.itens.map((i) => i.n))])];
     const head = ['Data', 'Dia', isP ? 'Promotor' : 'RN', 'Cód. PDV', 'Nome do PDV', ...itens, 'Itens OK', '% Execução', 'Status Execução'];
-    rows = [isP ? [...head, 'Ocorrência / Observação', 'Pendências', 'PDVs no Dia (Promotor)', 'Fotos']
-      : [...head, 'PDV Aderido', 'Pendência', 'Descrição da Pendência', 'Possível CT', 'Tipo de CT', 'Observações', 'PDVs no Dia (RN)', 'Visita Conta? (> mín.)', 'Tipo de rota', 'Fotos']];
+    const dims = cfg().npsDims;
+    const npsH = [...dims.map((d) => `NPS ${d}`), 'NPS médio', 'Obs NPS'];
+    rows = [isP ? [...head, 'Ocorrência / Observação', 'Pendências', 'PDVs no Dia (Promotor)', 'Fotos', ...npsH]
+      : [...head, 'PDV Aderido', 'Pendência', 'Descrição da Pendência', 'Possível CT', 'Tipo de CT', 'Observações', 'PDVs no Dia (RN)', 'Visita Conta? (> mín.)', 'Tipo de rota', 'Fotos', ...npsH]];
     for (const v of vs) {
       const p = execPct(v.itens), aplic = v.itens.filter((i) => i.r !== 'N/A').length, sim = v.itens.filter((i) => i.r === 'Sim').length;
       const base = [brDate(v.data), DIAS[dow(v.data)], v.tipo === 'IND' ? 'Independente' : colabNome(v.colabId), v.codigo, v.nome,
         ...itens.map((n) => v.itens.find((i) => i.n === n)?.r || ''), p == null ? '' : `${sim}/${aplic}`, p == null ? '' : pctTxt(p), p == null ? '' : isExec(v) ? 'Executado' : 'Não Executado'];
-      const pe = pendDe(v), n = noDia(v);
-      rows.push(isP ? [...base, v.obs, pe.map((x) => x.descricao).join(' | '), n, v.fotos?.length || 0]
+      const pe = pendDe(v), n = noDia(v), nm = npsMedia(v);
+      const npsC = [...dims.map((d) => v.nps?.[d] || ''), nm == null ? '' : nm.toFixed(1).replace('.', ','), v.npsObs || ''];
+      rows.push(isP ? [...base, v.obs, pe.map((x) => x.descricao).join(' | '), n, v.fotos?.length || 0, ...npsC]
         : [...base, v.aderido, pe.length ? 'Sim' : 'Não', pe.map((x) => x.descricao + (x.resolvida ? ' (resolvida)' : '')).join(' | '), v.possivelCT, v.tipoCT, v.obs, n,
-          v.tipo === 'RN' ? (n > (Number(cfg().minPdvsRN) || 0) ? 'Sim' : 'Não') : '', TIPOS[v.tipo], v.fotos?.length || 0]);
+          v.tipo === 'RN' ? (n > (Number(cfg().minPdvsRN) || 0) ? 'Sim' : 'Não') : '', TIPOS[v.tipo], v.fotos?.length || 0, ...npsC]);
     }
     name = `visitas-${isP ? 'promotores' : 'rn'}_${de}_${ate}.csv`;
   } else if (kind === 'pend') {
     rows = [['Aberta em', 'Cód. PDV', 'Nome do PDV', 'Pendência', 'Colaborador', 'Situação', 'Resolvida em']];
     for (const p of S.pendencias.filter((p) => inP(p.criada) || (!p.resolvida))) rows.push([brDate(p.criada), p.codigo, p.nomePdv, p.descricao, p.colabId ? colabNome(p.colabId) : '', p.resolvida ? 'Resolvida' : 'Aberta', brDate(p.resolvidaEm)]);
     name = `pendencias_${today()}.csv`;
+  } else if (kind === 'mat') {
+    rows = [['Data', 'Cód. PDV', 'Nome do PDV', 'Material / brinde', 'Qtd', 'Situação', 'Entregue em', 'Colaborador']];
+    for (const m of S.materiais.filter((m) => inP(m.data) || !m.entregue)) rows.push([brDate(m.data), m.codigo, m.nomePdv, m.item, m.qtd, m.entregue ? 'Entregue' : 'A enviar', brDate(m.entregueEm), m.colabId ? colabNome(m.colabId) : '']);
+    name = `materiais_${today()}.csv`;
+  } else if (kind === 'cad') {
+    rows = [['Data do ajuste', 'Cód. PDV', 'Nome do PDV', 'Telefone', 'Melhor horário de entrega', 'Observação', 'Latitude', 'Longitude', 'Situação']];
+    for (const i of S.pdvInfo.filter((i) => i.ajusteEm && (inP(i.ajusteEm) || !i.ajusteFeito))) rows.push([brDate(i.ajusteEm), i.id, i.nomePdv || nomeCli(cliente(i.id)), i.telefone, i.horarioEntrega, i.obsCadastro, i.lat ?? '', i.lng ?? '', i.ajusteFeito ? 'Feito' : 'A fazer']);
+    name = `ajustes-cadastro_${today()}.csv`;
   } else {
     rows = [['Criado em', 'Ação', 'Responsável', 'Prazo', 'Situação', 'Concluído em', 'Origem']];
     for (const p of S.planos.slice().sort(planoSort)) rows.push([brDate(p.data), p.acao, p.resp, brDate(p.prazo), p.feito ? 'Concluído' : (p.prazo && p.prazo < today() ? 'Atrasado' : 'Aberto'), brDate(p.feitoEm), p.origem]);
@@ -1216,6 +1375,7 @@ async function relinkCodigo(antigo, novo) {
   for (const v of S.visitas.filter((x) => x.codigo === antigo)) { v.codigo = novo; if (c) v.nome = nomeCli(c); await save('visitas', v); }
   for (const p of S.pendencias.filter((x) => x.codigo === antigo)) { p.codigo = novo; if (c) p.nomePdv = nomeCli(c); await save('pendencias', p); }
   for (const p of S.pdvs.filter((x) => normCod(x.codigo) === antigo)) { p.codigo = novo; await save('pdvs', p); }
+  for (const st of ['planos', 'materiais']) for (const p of S[st].filter((x) => x.codigo === antigo)) { p.codigo = novo; if (c) p.nomePdv = nomeCli(c); await save(st, p); }
   const gi = S.pdvInfo.find((x) => x.id === antigo);
   if (gi && !S.pdvInfo.some((x) => x.id === novo)) { await remove('pdvInfo', antigo); await save('pdvInfo', { ...gi, id: novo }); }
   toast(`Código ${novo} vinculado`);
@@ -1229,6 +1389,7 @@ async function importBackup(file) {
   }
   if (data.app !== 'nivel-servico') { alert('Este arquivo não é um backup do app Nível de Serviço.'); return; }
   if (data.tipo === 'lancamentos') { await importLancamentos(data); return; }
+  if (data.tipo === 'sync') { await importSync(data); return; }
   if (!confirm(`Substituir TODOS os dados deste aparelho pelo backup de ${new Date(data.exportado).toLocaleString('pt-BR')}?\n(${data.agenda?.length || 0} compromissos, ${data.visitas?.length || 0} visitas, ${data.clientes?.length || 0} clientes${data.fotos ? `, ${data.fotos.length} fotos` : ''})`)) return;
   for (const s of STORES) if (s !== 'fotos' || data.fotos) await dbClear(s);
   for (const s of MEM_STORES) { S[s] = data[s] || []; await dbPutMany(s, S[s]); }
@@ -1242,9 +1403,263 @@ async function importBackup(file) {
 }
 
 /* =========================================================================
+   SINCRONIZAR CELULAR ↔ PC (por arquivo)
+   Junta os dados dos dois aparelhos: o registro mais recente vence,
+   exclusões viajam junto, nada é substituído em massa.
+   ========================================================================= */
+const SYNC_STORES = ['pdvs', 'agenda', 'pdvInfo', 'visitas', 'pendencias', 'planos', 'materiais', 'notas'];
+async function exportSync(comFotos) {
+  const data = { app: 'nivel-servico', tipo: 'sync', versao: 1, exportado: new Date().toISOString(), aparelho: matchMedia('(pointer: coarse)').matches ? 'celular' : 'computador', colaboradores: S.colaboradores, excluidos: S.config.excluidos || [] };
+  for (const s of SYNC_STORES) data[s] = S[s];
+  if (comFotos) {
+    toast('Preparando fotos…');
+    const desde = addDays(today(), -45);
+    data.fotos = await Promise.all((await dbAll('fotos')).filter((f) => (f.data || '') >= desde).map(async (f) => ({ ...f, blob: await blobToDataURL(f.blob) })));
+  }
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const ok = await shareOrDownload(blob, `ns-sync-${data.aparelho}-${today()}${comFotos ? '-fotos' : ''}.json`);
+  if (!ok) return;
+  S.config.ultimoSync = new Date().toISOString(); S.config.ultimoBackup = S.config.ultimoSync; await saveConfig(); render(); toast('Arquivo de sincronização gerado');
+}
+
+async function importSync(data) {
+  const newer = (a, b) => (a?.atualizado || '') > (b?.atualizado || '');
+  // 1) colaboradores: mesmo id, ou mesmo nome+tipo, ou novo
+  const map = {}, colabNovos = [], renomes = [];
+  const provisorio = (n) => /^(rn|promotor) \d+$/i.test(n || '');
+  const usados = new Set([...S.agenda, ...S.visitas].map((x) => x.colabId).filter(Boolean));
+  for (const c of data.colaboradores || []) {
+    let loc = S.colaboradores.find((k) => k.id === c.id) || S.colaboradores.find((k) => k.tipo === c.tipo && norm(k.nome) === norm(c.nome));
+    if (!loc && !provisorio(c.nome)) {
+      // aparelho novo: aproveita um "RN 0x"/"Promotor 0x" ainda sem uso em vez de duplicar a equipe
+      loc = colabs(c.tipo, true).find((k) => provisorio(k.nome) && !usados.has(k.id) && !renomes.some((r) => r.loc === k) && !(data.colaboradores || []).some((x) => x.id === k.id));
+      if (loc) { renomes.push({ loc, c }); usados.add(loc.id); }
+    }
+    if (!loc) { if (!provisorio(c.nome)) { colabNovos.push(c); map[c.id] = c.id; } continue; }
+    map[c.id] = loc.id;
+  }
+  const remap = (o) => {
+    const r = { ...o };
+    for (const k of ['colabId', 'promotorId', 'ajusteColabId']) if (r[k] && map[r[k]]) r[k] = map[r[k]];
+    return r;
+  };
+  // 2) contar o que muda
+  const plano = [];
+  for (const s of SYNC_STORES) for (const o of data[s] || []) {
+    const loc = S[s].find((x) => x.id === o.id);
+    if (!loc) plano.push({ s, o: remap(o), novo: true }); else if (newer(o, loc)) plano.push({ s, o: remap(o), novo: false });
+  }
+  const dels = (data.excluidos || []).filter((d) => { const loc = S[d.s]?.find((x) => x.id === d.id); return loc && (loc.atualizado || '') <= d.em; });
+  const fotos = (data.fotos || []);
+  const cnt = (s, novo) => plano.filter((p) => p.s === s && p.novo === novo).length;
+  const linha = (s, nome) => { const a = cnt(s, true), b = cnt(s, false); return a + b ? `• ${nome}: ${a} novo(s)${b ? `, ${b} atualizado(s)` : ''}\n` : ''; };
+  const resumo = linha('agenda', 'Compromissos') + linha('visitas', 'Visitas') + linha('pendencias', 'Pendências') + linha('planos', 'Planos de ação')
+    + linha('materiais', 'Materiais') + linha('pdvInfo', 'Dados de PDV (local, cadastro)') + linha('pdvs', 'Base de PDVs dos promotores') + linha('notas', 'Notas de relatório')
+    + (colabNovos.length ? `• Colaboradores novos: ${colabNovos.map((c) => c.nome).join(', ')}\n` : '')
+    + (renomes.length ? `• Renomeados: ${renomes.map((r) => `${r.loc.nome} → ${r.c.nome}`).join(', ')}\n` : '') + (dels.length ? `• Exclusões: ${dels.length}\n` : '') + (fotos.length ? `• Fotos no arquivo: ${fotos.length}\n` : '');
+  if (!plano.length && !dels.length && !colabNovos.length && !renomes.length && !fotos.length) { alert('Nada novo: este aparelho já está com tudo o que veio no arquivo.'); return; }
+  if (!confirm(`Sincronizar com os dados do ${data.aparelho || 'outro aparelho'} (${new Date(data.exportado).toLocaleString('pt-BR')})?\n\n${resumo}\nNada é apagado em massa: fica sempre a versão mais recente de cada registro.`)) return;
+  for (const c of colabNovos) await save('colaboradores', { ...c });
+  for (const r of renomes) await save('colaboradores', Object.assign(r.loc, { nome: r.c.nome, setor: r.loc.setor || r.c.setor || '', ativo: r.c.ativo !== false }));
+  for (const p of plano) { const o = p.o; const keep = o.atualizado; await dbPut(p.s, o); const arr = S[p.s]; const i = arr.findIndex((x) => x.id === o.id); if (i >= 0) arr[i] = o; else arr.push(o); o.atualizado = keep; }
+  for (const d of dels) { S[d.s] = S[d.s].filter((x) => x.id !== d.id); await dbDel(d.s, d.id); }
+  S.config.excluidos = [...(S.config.excluidos || []), ...dels].slice(-1000);
+  if (fotos.length) {
+    const ja = new Set((await dbAll('fotos')).map((f) => f.id));
+    const novas = await Promise.all(fotos.filter((f) => !ja.has(f.id)).map(async (f) => ({ ...f, blob: await (await fetch(f.blob)).blob() })));
+    if (novas.length) await dbPutMany('fotos', novas);
+  }
+  S.config.ultimoSyncRecebido = new Date().toISOString(); await saveConfig();
+  render(); toast('Sincronizado ✓');
+}
+
+/* =========================================================================
+   RELATÓRIO DO DIA / DA SEMANA
+   ========================================================================= */
+function periodoRel() {
+  const d = ui.relData || today();
+  if (ui.relMode === 'semana') { const m = monday(d); return [m, addDays(m, 6)]; }
+  return [d, d];
+}
+const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const f1 = (n) => (n == null ? '—' : n.toFixed(1).replace('.', ','));
+
+function dadosRel() {
+  const [de, ate] = periodoRel();
+  const inP = (d) => d && d >= de && d <= ate;
+  const vs = S.visitas.filter((v) => inP(v.data));
+  const ag = S.agenda.filter((a) => inP(a.data));
+  const dims = [...new Set([...cfg().npsDims, ...vs.flatMap((v) => Object.keys(v.nps || {}))])];
+  const npsVs = vs.filter((v) => npsMedia(v) != null);
+  const dimStats = dims.map((d) => {
+    const xs = vs.map((v) => Number(v.nps?.[d])).filter((n) => n >= 1);
+    const dist = [1, 2, 3, 4, 5].map((n) => xs.filter((x) => x === n).length);
+    return { d, n: xs.length, media: avg(xs), dist, sat: xs.filter((x) => x >= 4).length, ins: xs.filter((x) => x <= 2).length };
+  }).filter((x) => x.n || cfg().npsDims.includes(x.d));
+  const medias = npsVs.map(npsMedia);
+  const grupos = { sat: medias.filter((m) => m >= 4).length, neu: medias.filter((m) => m >= 3 && m < 4).length, ins: medias.filter((m) => m < 3).length };
+  const insatisfeitos = vs.filter((v) => { const m = npsMedia(v); return m != null && (m < 3 || Object.values(v.nps).some((n) => n <= 2)); });
+  const avaliadas = vs.filter((v) => execPct(v.itens) != null);
+  const exec = avaliadas.filter(isExec).length;
+  const itemStats = {};
+  for (const v of vs) for (const it of v.itens) {
+    if (!it.r) continue;
+    const k = `${v.tipo === 'PROM' ? 'Promotor' : 'RN'}|${it.n}`;
+    const s = itemStats[k] || (itemStats[k] = { tipo: v.tipo === 'PROM' ? 'Promotor' : 'RN', n: it.n, sim: 0, nao: 0, na: 0 });
+    if (it.r === 'Sim') s.sim++; else if (it.r === 'Não') s.nao++; else s.na++;
+  }
+  const itens = Object.values(itemStats).map((s) => ({ ...s, aplic: s.sim + s.nao, pct: s.sim + s.nao ? s.sim / (s.sim + s.nao) : null }));
+  const porColab = {};
+  for (const v of vs) {
+    const k = v.tipo === 'IND' ? 'IND' : v.colabId || '?';
+    const p = porColab[k] || (porColab[k] = { nome: v.tipo === 'IND' ? 'Rota independente' : colabNome(v.colabId), tipo: v.tipo, vs: [] });
+    p.vs.push(v);
+  }
+  const colabs = Object.values(porColab).map((p) => {
+    const av = p.vs.filter((v) => execPct(v.itens) != null);
+    return { ...p, clientes: new Set(p.vs.map((v) => v.codigo)).size, exec: av.length ? av.filter(isExec).length / av.length : null, nps: avg(p.vs.map(npsMedia).filter((m) => m != null)) };
+  }).sort((a, b) => b.vs.length - a.vs.length);
+  const pendNovas = S.pendencias.filter((p) => inP(p.criada));
+  const pendResolv = S.pendencias.filter((p) => inP(p.resolvidaEm));
+  const pendAbertasTot = S.pendencias.filter((p) => !p.resolvida).length;
+  const matEntregue = S.materiais.filter((m) => m.entregue && inP(m.entregueEm));
+  const matPend = S.materiais.filter((m) => !m.entregue);
+  const planosNovos = S.planos.filter((p) => inP(p.data));
+  const planosAtras = S.planos.filter((p) => !p.feito && p.prazo && p.prazo < today());
+  const ajustes = S.pdvInfo.filter((i) => inP(i.ajusteEm));
+  const min = Number(cfg().minPdvsRN) || 0;
+  const diasRN = ag.filter((a) => a.tipo === 'RN' && a.data <= today()).map((a) => ({ a, n: S.visitas.filter((v) => v.agendaId === a.id).length }));
+  const naoRealizados = ag.filter((a) => a.status === 'nao' || (a.status === 'plan' && a.data < today() && !S.visitas.some((v) => v.agendaId === a.id) && a.tipo !== 'INT'));
+
+  // fortalezas e falhas automáticas
+  const fort = [], fal = [];
+  for (const s of dimStats) if (s.n) { if (s.media >= 4) fort.push(`Satisfação alta em ${s.d}: média ${f1(s.media)} (${s.sat} de ${s.n} deram 4–5)`); else if (s.media < 3.5) fal.push(`Satisfação baixa em ${s.d}: média ${f1(s.media)} (${s.ins} de ${s.n} deram 1–2)`); }
+  const fortes = itens.filter((s) => s.aplic >= 3 && s.pct >= 0.8).sort((a, b) => b.pct - a.pct);
+  const fracos_ = itens.filter((s) => s.aplic >= 3 && s.pct <= 0.5).sort((a, b) => a.pct - b.pct);
+  if (fortes.length) fort.push(`Execução forte em: ${fortes.map((s) => `${s.n} ${pctTxt(s.pct)}`).join(', ')}`);
+  if (fracos_.length) fal.push(`Execução fraca em: ${fracos_.map((s) => `${s.n} ${pctTxt(s.pct)}`).join(', ')}`);
+  if (avaliadas.length >= 3) { const p = exec / avaliadas.length; if (p >= 0.7) fort.push(`Execução: ${pctTxt(p)} dos PDVs executados`); else if (p < 0.4) fal.push(`Execução: apenas ${pctTxt(p)} dos PDVs executados (${exec}/${avaliadas.length})`); }
+  const best = colabs.filter((c) => c.vs.length >= 3 && c.exec != null).sort((a, b) => b.exec - a.exec)[0];
+  if (best && best.exec >= 0.6) fort.push(`Melhor execução: ${best.nome} (${pctTxt(best.exec)} em ${best.vs.length} visitas)`);
+  if (pendResolv.length) fort.push(`${pendResolv.length} pendência(s) resolvida(s) no período`);
+  if (matEntregue.length) fort.push(`${matEntregue.length} entrega(s) de material/brinde`);
+  if (grupos.ins) fal.push(`${grupos.ins} cliente(s) insatisfeito(s) (média NPS abaixo de 3)`);
+  const fracos = diasRN.filter((x) => x.n && x.n <= min);
+  if (fracos.length) fal.push(`${fracos.length} rota(s) com RN abaixo da meta de mais de ${min} PDVs`);
+  if (pendNovas.filter((p) => !p.resolvida).length) fal.push(`${pendNovas.filter((p) => !p.resolvida).length} pendência(s) aberta(s) no período ainda sem solução`);
+  if (matPend.length) fal.push(`${matPend.length} material(is)/brinde(s) pendente(s) de envio`);
+  if (naoRealizados.length) fal.push(`${naoRealizados.length} compromisso(s) da agenda não realizado(s)`);
+  if (planosAtras.length) fal.push(`${planosAtras.length} plano(s) de ação atrasado(s)`);
+
+  return { de, ate, vs, ag, dimStats, npsVs, medias, grupos, insatisfeitos, avaliadas, exec, itens, colabs, pendNovas, pendResolv, pendAbertasTot, matEntregue, matPend, planosNovos, planosAtras, ajustes, diasRN, naoRealizados, fort, fal, clientes: new Set(vs.map((v) => v.codigo)).size };
+}
+
+function npsBar(s) {
+  const tot = s.dist.reduce((a, b) => a + b, 0);
+  const lbl = ['muito insatisfeito', 'insatisfeito', 'neutro', 'satisfeito', 'muito satisfeito'];
+  return `<div class="nbar" role="img" aria-label="${esc(s.d)}: ${s.dist.map((n, i) => `${n} nota ${i + 1}`).join(', ')}">
+    ${tot ? s.dist.map((n, i) => (n ? `<span class="seg s${i + 1}" style="flex:${n}" title="Nota ${i + 1} (${lbl[i]}): ${n} cliente(s) · ${Math.round((n / tot) * 100)}%"></span>` : '')).join('') : '<span class="seg empty"></span>'}
+  </div>`;
+}
+
+function viewRelatorio() {
+  const R = dadosRel();
+  const titulo = ui.relMode === 'semana' ? `Semana ${fmtBR(R.de)} a ${fmtBR(R.ate)}` : `${DIAS[dow(R.de)]}, ${fmtBR(R.de)}`;
+  const notaId = `rel-${ui.relMode}-${R.de}`;
+  const nota = S.notas.find((n) => n.id === notaId) || {};
+  const mediaGeral = avg(R.medias);
+  const lista = (xs, vazio) => (xs.length ? `<ul class="bul">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : `<span class="hint">${vazio}</span>`);
+  return `<div class="toolbar noprint">
+      <div class="tabs" style="margin:0"><button class="${ui.relMode !== 'semana' ? 'on' : ''}" data-act="rel-mode" data-m="dia">Dia</button><button class="${ui.relMode === 'semana' ? 'on' : ''}" data-act="rel-mode" data-m="semana">Semana</button></div>
+      <div class="weeknav"><button class="icon" data-act="rel-nav" data-d="-1" aria-label="Anterior">‹</button>
+        <div class="wklabel"><b>${titulo}</b><small>${mesAno(R.de)}</small></div>
+        <button class="icon" data-act="rel-nav" data-d="1" aria-label="Próximo">›</button></div>
+      <div class="tb-actions"><button class="ghost" data-act="rel-hoje">Hoje</button><button data-act="rel-copy">Copiar resumo</button><button class="primary" data-act="rel-print">Imprimir / PDF</button></div>
+    </div>
+    <h1 class="printonly">Relatório Nível de Serviço — ${titulo}</h1>
+
+    <div class="kpis">
+      <div class="kpi"><b>${R.clientes}</b><span>Clientes visitados</span><small>${R.vs.length} visita(s)</small></div>
+      <div class="kpi"><b>${f1(mediaGeral)}</b><span>NPS médio (1–5)</span><small>${R.npsVs.length} cliente(s) responderam</small></div>
+      <div class="kpi"><b>${R.avaliadas.length ? pctTxt(R.exec / R.avaliadas.length) : '—'}</b><span>Execução</span><small>${R.exec} de ${R.avaliadas.length} executados</small></div>
+      <div class="kpi"><b>${R.pendNovas.length}</b><span>Pendências lançadas</span><small>${R.pendResolv.length} resolvida(s) · ${R.pendAbertasTot} aberta(s) no total</small></div>
+    </div>
+
+    <section class="card">
+      <header><h3>NPS — satisfação dos clientes</h3></header>
+      ${R.npsVs.length ? `
+      <div class="grupos">
+        <span class="pill gsat">😀 ${R.grupos.sat} satisfeito(s) <small>(média ≥ 4)</small></span>
+        <span class="pill gneu">😐 ${R.grupos.neu} neutro(s) <small>(3 a 3,9)</small></span>
+        <span class="pill gins">☹️ ${R.grupos.ins} insatisfeito(s) <small>(abaixo de 3)</small></span>
+      </div>
+      <div class="nps-dims">${R.dimStats.map((s) => `<div class="nd">
+          <div class="nd-h"><span>${esc(s.d)}</span><b class="${npsClass(s.media)}">${f1(s.media)}</b></div>
+          ${npsBar(s)}
+          <small class="muted">${s.n} resposta(s) · ${s.dist.map((n, i) => `nota ${i + 1}: ${n}`).join(' · ')}</small>
+        </div>`).join('')}</div>
+      <div class="nlegend" aria-hidden="true">${['1 muito insatisfeito', '2', '3 neutro', '4', '5 muito satisfeito'].map((t, i) => `<span><i class="sw s${i + 1}"></i>${t}</span>`).join('')}</div>
+      ${R.insatisfeitos.length ? `<h4>Clientes com nota baixa</h4><div class="checks">${R.insatisfeitos.map((v) => `<div class="check"><span class="txt"><b><a href="#" data-act="pdv-detail" data-cod="${esc(v.codigo)}">${esc(v.nome)}</a></b><small>${Object.entries(v.nps).map(([k, n]) => `${esc(k)}: ${n}`).join(' · ')}${v.npsObs ? ' — ' + esc(v.npsObs) : ''}</small></span></div>`).join('')}</div>` : ''}`
+      : '<span class="hint">Nenhum NPS registrado no período. Preencha na aba NPS da visita.</span>'}
+    </section>
+
+    <div class="grid2">
+      <section class="card"><header><h3>💪 Fortalezas</h3></header>${lista(R.fort, 'Nada destacado automaticamente ainda.')}
+        <label>Minhas observações<textarea rows="3" data-nota="${notaId}" data-campo="fortalezas" placeholder="O que funcionou bem…">${esc(nota.fortalezas)}</textarea></label></section>
+      <section class="card"><header><h3>⚠️ Falhas</h3></header>${lista(R.fal, 'Nenhuma falha destacada automaticamente.')}
+        <label>Minhas observações<textarea rows="3" data-nota="${notaId}" data-campo="falhas" placeholder="O que precisa melhorar…">${esc(nota.falhas)}</textarea></label></section>
+    </div>
+
+    ${R.colabs.length ? `<section class="card"><header><h3>Por colaborador</h3></header>
+      <div class="tbl"><table><thead><tr><th>Colaborador</th><th>Visitas</th><th>Clientes</th><th>Execução</th><th>NPS</th></tr></thead>
+      <tbody>${R.colabs.map((c) => `<tr><td>${esc(c.nome)}</td><td>${c.vs.length}</td><td>${c.clientes}</td><td>${c.exec == null ? '—' : pctTxt(c.exec)}</td><td>${f1(c.nps)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+
+    ${R.itens.length ? `<section class="card"><header><h3>Checklist de execução</h3></header>
+      <div class="tbl"><table><thead><tr><th>Item</th><th>Sim</th><th>Não</th><th>N/A</th><th>% Sim</th></tr></thead>
+      <tbody>${R.itens.sort((a, b) => (a.pct ?? 2) - (b.pct ?? 2)).map((s) => `<tr><td>${esc(s.n)} <small class="muted">${s.tipo}</small></td><td>${s.sim}</td><td>${s.nao}</td><td>${s.na}</td><td><span class="pct ${s.pct == null ? '' : s.pct >= 0.8 ? 'good' : s.pct >= 0.5 ? 'mid' : 'bad'}">${s.pct == null ? '—' : pctTxt(s.pct)}</span></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+
+    <div class="grid2">
+      <section class="card"><header><h3>Agenda do período</h3></header>
+        ${R.ag.length ? `<div class="checks">${R.ag.sort((a, b) => (a.data + TURNO_ORD[a.turno]).localeCompare(b.data + TURNO_ORD[b.turno])).map((a) => `<div class="check"><span class="txt"><b>${DIAS[dow(a.data)]} ${fmtBR(a.data)} · ${esc(whoEntry(a))}</b><small>${TURNOS[a.turno]} · ${STATUS[a.status]}${a.tipo !== 'INT' ? ` · ${S.visitas.filter((v) => v.agendaId === a.id).length} PDV(s)` : ''}${[...(a.focos || []), a.focoTxt].filter(Boolean).length ? ' · 🎯 ' + esc([...(a.focos || []), a.focoTxt].filter(Boolean).join(', ')) : ''}</small></span></div>`).join('')}</div>` : '<span class="hint">Nada na agenda.</span>'}
+      </section>
+      <section class="card"><header><h3>Ajustes de cadastro (${R.ajustes.length})</h3></header>
+        ${R.ajustes.length ? `<div class="checks">${R.ajustes.map((i) => `<div class="check ${i.ajusteFeito ? 'done' : ''}"><span class="txt"><b><a href="#" data-act="pdv-detail" data-cod="${esc(i.id)}">${esc(i.nomePdv || nomeCli(cliente(i.id)) || i.id)}</a></b><small>${[i.telefone && '📞 ' + i.telefone, i.horarioEntrega && '🕘 ' + i.horarioEntrega, i.obsCadastro].filter(Boolean).map(esc).join(' · ')}${i.ajusteFeito ? ' · feito no sistema' : ' · a fazer'}</small></span></div>`).join('')}</div>` : '<span class="hint">Nenhum ajuste no período.</span>'}
+      </section>
+    </div>
+
+    <div class="grid2">
+      <section class="card"><header><h3>Material / brinde</h3></header>
+        <div class="kv"><span class="muted">Entregues no período</span><b>${R.matEntregue.reduce((n, m) => n + (m.qtd || 1), 0)} item(ns) em ${R.matEntregue.length} lançamento(s)</b>
+        <span class="muted">Pendentes de envio</span><b>${R.matPend.length}</b></div>
+        ${R.matPend.length ? `<div class="checks">${R.matPend.slice(0, 12).map((m) => matItem(m, true)).join('')}</div>` : ''}
+      </section>
+      <section class="card"><header><h3>Planos de ação</h3></header>
+        <div class="kv"><span class="muted">Criados no período</span><b>${R.planosNovos.length}</b><span class="muted">Atrasados (geral)</span><b>${R.planosAtras.length}</b></div>
+        ${R.planosNovos.length ? `<div class="checks">${R.planosNovos.sort(planoSort).map(planoItem).join('')}</div>` : ''}
+      </section>
+    </div>`;
+}
+
+function textoRel() {
+  const R = dadosRel();
+  const titulo = ui.relMode === 'semana' ? `Semana ${fmtBR(R.de)} a ${fmtBR(R.ate)}` : `${DIAS[dow(R.de)]} ${fmtBR(R.de)}`;
+  const nota = S.notas.find((n) => n.id === `rel-${ui.relMode}-${R.de}`) || {};
+  const L = [`*Relatório Nível de Serviço — ${titulo}*`, '',
+    `Clientes visitados: ${R.clientes} (${R.vs.length} visitas)`,
+    `Execução: ${R.avaliadas.length ? pctTxt(R.exec / R.avaliadas.length) : '—'} (${R.exec}/${R.avaliadas.length})`, '',
+    `*NPS (1 a 5)* — média ${f1(avg(R.medias))} · ${R.npsVs.length} cliente(s)`,
+    ...R.dimStats.filter((s) => s.n).map((s) => `• ${s.d}: ${f1(s.media)}`),
+    `😀 ${R.grupos.sat} satisfeitos · 😐 ${R.grupos.neu} neutros · ☹️ ${R.grupos.ins} insatisfeitos`, '',
+    '*Fortalezas*', ...(R.fort.length ? R.fort.map((x) => `• ${x}`) : ['• —']), ...(nota.fortalezas ? [`• ${nota.fortalezas}`] : []), '',
+    '*Falhas*', ...(R.fal.length ? R.fal.map((x) => `• ${x}`) : ['• —']), ...(nota.falhas ? [`• ${nota.falhas}`] : []), '',
+    `Pendências: ${R.pendNovas.length} lançadas, ${R.pendResolv.length} resolvidas · Material a enviar: ${R.matPend.length} · Planos atrasados: ${R.planosAtras.length}`];
+  return L.join('\n');
+}
+
+/* =========================================================================
    ROTEAMENTO E EVENTOS
    ========================================================================= */
-const ROUTES = { hoje: viewHoje, agenda: viewAgenda, pendencias: viewPendencias, promotores: viewPromotores, cadastros: viewCadastros };
+const ROUTES = { hoje: viewHoje, agenda: viewAgenda, pendencias: viewPendencias, relatorio: viewRelatorio, promotores: viewPromotores, cadastros: viewCadastros };
 function route() {
   const [name, id] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
   return { name: name || 'hoje', id };
@@ -1299,6 +1714,20 @@ const ACTIONS = {
   'visita-add': (b) => openPicker(S.agenda.find((a) => a.id === b.dataset.agenda)),
   'visita-edit': (b) => openVisita(b.dataset.id),
   'geo-save': (b) => salvarGeo(b.dataset.cod),
+  'geo-copy': async (b) => { try { await navigator.clipboard.writeText(b.dataset.ll); toast('Coordenadas copiadas'); } catch { prompt('Coordenadas do PDV:', b.dataset.ll); } },
+  'mat-del': async (b) => { if (!confirm('Excluir este lançamento de material?')) return; await remove('materiais', b.dataset.id); if (dlg.open) dlgHandlers.refresh?.(); else render(); },
+  'rel-mode': (b) => { ui.relMode = b.dataset.m; saveUI(); render(); },
+  'rel-nav': (b) => { ui.relData = addDays(ui.relData || today(), Number(b.dataset.d) * (ui.relMode === 'semana' ? 7 : 1)); render(); },
+  'rel-hoje': () => { ui.relData = today(); render(); },
+  'rel-ir': (b) => { ui.relMode = b.dataset.m; ui.relData = today(); saveUI(); if (route().name === 'relatorio') render(); else location.hash = '#/relatorio'; },
+  'rel-print': () => window.print(),
+  'rel-copy': async () => {
+    const t = textoRel();
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(t); toast('Resumo copiado: cole no WhatsApp ou e-mail'); } catch { prompt('Copie o resumo:', t); }
+  },
+  'sync-export': () => exportSync(false),
+  'sync-export-fotos': () => exportSync(true),
   'pdv-detail': (b) => openPdvDetail(b.dataset.cod),
   'plano-add': (b) => addPlano(b.dataset.agenda),
   'plano-del': async (b) => { if (!confirm('Excluir este plano de ação?')) return; await remove('planos', b.dataset.id); render(); },
@@ -1318,6 +1747,7 @@ const ACTIONS = {
     S.config[k] = vals; await saveConfig(); toast('Lista salva');
   },
   'base-import': () => $('#basefile').click(),
+  'csv-mat': () => exportCSV('mat'), 'csv-cad': () => exportCSV('cad'),
   'csv-rn': () => exportCSV('rn'), 'csv-prom': () => exportCSV('prom'), 'csv-pend': () => exportCSV('pend'), 'csv-planos': () => exportCSV('planos'),
   export: () => exportBackup(false),
   'export-fotos': () => exportBackup(true),
@@ -1358,10 +1788,21 @@ document.addEventListener('change', async (e) => {
     if (dlg.open) dlgHandlers.refresh?.(); else render();
     return;
   }
+  if (t.dataset.mat) {
+    const m = S.materiais.find((x) => x.id === t.dataset.mat);
+    m.entregue = t.checked; m.entregueEm = t.checked ? today() : null; await save('materiais', m);
+    toast(t.checked ? 'Material entregue ✓' : 'Material voltou para pendente');
+    if (dlg.open) dlgHandlers.refresh?.(); else render();
+    return;
+  }
+  if (t.dataset.nota) {
+    const n = S.notas.find((x) => x.id === t.dataset.nota) || { id: t.dataset.nota };
+    n[t.dataset.campo] = t.value.trim(); await save('notas', n); toast('Salvo'); return;
+  }
   if (t.dataset.plano) {
     const p = S.planos.find((x) => x.id === t.dataset.plano);
     p.feito = t.checked; p.feitoEm = t.checked ? today() : null; await save('planos', p);
-    toast(t.checked ? 'Plano concluído ✓' : 'Plano reaberto'); render(); return;
+    toast(t.checked ? 'Plano concluído ✓' : 'Plano reaberto'); if (dlg.open) dlgHandlers.refresh?.(); else render(); return;
   }
   if (t.dataset.entryField) {
     const a = S.agenda.find((x) => x.id === t.dataset.id); a[t.dataset.entryField] = t.value; await save('agenda', a); toast('Salvo'); return;
