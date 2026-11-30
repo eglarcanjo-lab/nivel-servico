@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1787,7 +1787,7 @@ async function api(path, opts = {}) {
 
 async function nuvemEntrar(email, senha, criar) {
   if (criar) {
-    const j = await authFetch('/auth/v1/signup', { email, password: senha });
+    const j = await authFetch('/auth/v1/signup?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email, password: senha });
     if (!j.access_token) { alert(`Conta criada. Abra o e-mail enviado para ${email}, confirme no link e depois volte aqui e clique em Entrar.`); return false; }
     await guardarSessao(j);
   } else {
