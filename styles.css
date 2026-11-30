@@ -473,3 +473,57 @@ button.wklabel small { text-transform: none; }
 .cob.cli td:first-child { white-space: normal; }
 .cob.cli th, .cob.cli td { padding: 8px 6px; }
 .cob.cli th { white-space: normal; font-size: 11px; letter-spacing: 0; line-height: 1.2; vertical-align: bottom; }
+
+/* ===== v25: SPO · KPI 12 Prospect, importações ===== */
+.imports .imp { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.imports .imp:last-of-type { border-bottom: 0; }
+.imports .imp > div { flex: 1; display: grid; min-width: 0; }
+.imports .imp small { color: var(--muted); }
+.kpi12 header { flex-wrap: wrap; }
+.tri-nav { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.tri-nav button { margin: 0 !important; }
+.k12 { display: grid; gap: 14px; }
+@media (min-width: 800px) { .k12 { grid-template-columns: 1fr 1.4fr; align-items: center; } }
+.k12-big { display: grid; gap: 2px; }
+.k12-big > b { font-size: 2.6rem; line-height: 1; }
+.k12-big span { font-size: 13px; color: var(--muted); }
+.funil { display: grid; gap: 6px; }
+.fun { display: grid; grid-template-columns: 96px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; }
+.fun-l { color: var(--muted); }
+.fun-b { height: 12px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.fun-b i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.fun b { text-align: right; }
+.pdias { margin: 8px 0; }
+.pdias button { border-radius: 999px; }
+.plist { display: grid; gap: 8px; }
+@media (min-width: 900px) { .plist { grid-template-columns: repeat(2, 1fr); } }
+.prosp { display: grid; gap: 4px; border: 1px solid var(--border); border-left: 4px solid var(--c, var(--border)); border-radius: 10px; padding: 10px 12px; background: var(--surface); }
+.prosp.aguardando { --c: var(--accent); background: var(--accent-soft); }
+.prosp.semresp { --c: var(--danger); }
+.prosp.respondido { --c: var(--muted); }
+.prosp.cadastrado { --c: var(--rn); }
+.prosp.comprador { --c: var(--ok); }
+.prosp small { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.prosp small a { color: var(--accent); }
+.pl1 { display: flex; gap: 8px; align-items: flex-start; }
+.pl1 b { flex: 1; }
+.pst { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.pst.aguardando { background: var(--accent); color: var(--on-accent); }
+.pst.semresp { background: var(--nao-soft); color: var(--nao); }
+.pst.cadastrado { background: var(--rn-soft); color: var(--rn); }
+.pst.comprador { background: var(--ok-soft); color: var(--ok); }
+.pacoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.pacoes label { display: inline-flex; position: relative; }
+.pacoes input { position: absolute; opacity: 0; pointer-events: none; }
+.pacoes span { font-size: 12.5px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; background: var(--surface); }
+.pacoes input:checked + span { background: var(--ok); border-color: var(--ok); color: var(--surface); font-weight: 600; }
+.pacoes input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.prosp-hoje { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin-top: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid var(--accent); color: var(--text); text-decoration: none; }
+.prosp-hoje span:not(.go) { grid-column: 1; font-size: 13px; color: var(--muted); }
+.prosp-hoje .go { grid-row: 1 / span 2; grid-column: 2; background: var(--accent); color: var(--on-accent); padding: 6px 12px; border-radius: 8px; font-weight: 600; font-size: 14px; }
+.ptag { margin-left: 6px; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.vdefil { margin: 12px 0 4px; align-items: center; }
+.vdefil button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+details.card > summary { cursor: pointer; }
+.prosp.validar { --c: var(--warn); }
+.pst.validar { background: var(--warn-soft); color: var(--warn); }

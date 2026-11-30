@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '24';
+const APP_VERSION = '25';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -115,6 +115,7 @@ const DEFAULT_CFG = {
   minRota: 10,    // RN ROTA (setor 104 em diante): rota válida com AO MENOS N PDVs no dia
   minOff: 5,      // RN OFF (setores 101 a 103): rota válida com AO MENOS N PDVs no dia
   minProm: 1,     // promotor: dia conta com ao menos N PDVs
+  metaProspect: 8, // KPI 12: meta de % conversão prospect no trimestre
   npsDims: ['Visita do RN', 'Disponibilidade de Produtos', 'Qualidade na Entrega'],
   materiais: ['Porta-cervejas', 'Porta-guardanapos', 'Avental', 'Cervegela', 'Bandô', 'Cardápio', 'Cartazete', 'Menu', 'Faixa', 'Jogo de mesa', 'Ombrelone', 'Brinde'],
 };
@@ -260,6 +261,8 @@ function viewHoje() {
       <a class="stat" href="#/pendencias"><b>${pend}</b><span>pendência(s) aberta(s)</span></a>
       <a class="stat ${atras ? 'warn' : ''}" href="#/pendencias" data-act="pend-tab" data-tab="planos"><b>${atras}</b><span>plano(s) de ação atrasado(s)</span></a>
     </div>
+    ${(() => { const ph = prospHoje(); if (!ph.length) return ''; const rns = [...new Set(ph.map(rnProsp))];
+      return `<a class="prosp-hoje" href="#/clientes" data-act="spo-hoje"><b>🎯 ${ph.length} prospect(s) hoje</b><span>${esc(rns.join(', '))} · KPI 12 Conversão Prospect</span><span class="go">Ver ▶</span></a>`; })()}
     <h2 class="sec">Compromissos de hoje</h2>
     ${ents.length ? `<div class="bigs">${ents.map(bigCard).join('')}</div>` : '<div class="empty">Nada na agenda para hoje.</div>'}
     <div class="ctas">
@@ -823,7 +826,7 @@ function dayCard(d, list) {
   };
   const corpo = slot('D') + slot('M') + slot('T');
   return `<section class="day ${isToday ? 'today' : ''}">
-    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${isToday ? '<span class="tag">hoje</span>' : ''}</header>
+    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<a class="ptag" href="#/clientes" data-act="prosp-ir" data-d="${d}" title="Prospects planejados (KPI 12)">🎯 ${prospNoDia(d)}</a>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}</header>
     ${corpo || '<span class="hint">Livre</span>'}
   </section>`;
 }
@@ -1484,6 +1487,16 @@ function viewCadastros() {
   const res = q ? buscaClientes(q, 30) : [];
   return `<div class="grid2">
     ${cardNuvem()}
+    <section class="card imports">
+      <header><h3>📥 Importações</h3></header>
+      <div class="imp"><div><b>Base de clientes</b><small>CSV "BASE DE CLIENTES" do sistema · ${bi ? `${S.clientes.length} ativos · ${new Date(bi.em).toLocaleDateString('pt-BR')}` : 'ainda não importada'}</small></div>
+        <button class="primary" data-act="base-import">Importar</button><input type="file" id="basefile" accept=".csv" hidden></div>
+      <div class="imp"><div><b>Prospects · KPI 12</b><small>XLSX do BI de Prospecção · ${S.config.prospects ? `${S.config.prospects.linhas.length} visitas · ${new Date(S.config.prospects.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
+        <button class="primary" data-act="prosp-import">Importar</button><input type="file" id="prospfile" accept=".xlsx,.csv" hidden></div>
+      <div class="imp"><div><b>Backup / lançamentos</b><small>Arquivo .json (backup do app ou resumo semanal que eu preparo)</small></div>
+        <button data-act="import">Importar</button><input type="file" id="importfile" hidden></div>
+      <span class="hint">${nuvemOk() ? 'Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.' : 'Cada importação fica neste aparelho.'}</span>
+    </section>
     <section class="card">
       <header><h3>Base de clientes</h3></header>
       <div class="kv"><span class="muted">Clientes ativos</span><b>${S.clientes.length}</b>
@@ -1491,7 +1504,7 @@ function viewCadastros() {
         ${bi ? `<span class="muted">Arquivo</span><span>${esc(bi.arquivo)}</span>` : ''}
         <span class="muted">PDVs com local salvo</span><b>${S.pdvInfo.filter((x) => x.lat != null).length}</b></div>
       <span class="hint">Importe o CSV "BASE DE CLIENTES" exportado do sistema. Só os PDVs com status <b>Ativo</b> entram. Reimportar atualiza a base sem perder suas localizações, pendências e visitas.${nuvemOk() ? ' <b>Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.</b>' : ''}</span>
-      <div><button class="primary" data-act="base-import">Importar CSV da base</button><input type="file" id="basefile" hidden></div>
+      <span class="hint">Para importar ou atualizar, use 📥 Importações (acima).</span>
       ${S.clientes.length ? `<input type="search" placeholder="Consultar cliente: código, nome, bairro…" value="${esc(ui.baseBusca)}" data-input="baseBusca">
         ${res.length ? `<div class="list">${res.map((c) => `<button class="item" data-act="pdv-detail" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)} · setor ${esc(c.setor)}</small></span><span class="icons">${pendAbertas(c.id).length ? '⚠️' : ''}${geo(c.id) ? '📍' : ''}</span></button>`).join('')}</div>` : q ? '<span class="hint">Nada encontrado.</span>' : ''}` : ''}
     </section>
@@ -1503,6 +1516,7 @@ function viewCadastros() {
         <label>% mínimo p/ "Executado" (RN e independente)<input type="number" min="0" max="100" data-cfg="minExec" value="${esc(cfg().minExec)}"></label>
         <label>RN ROTA (setor 104+): rota válida com ao menos<input type="number" min="0" data-cfg="minRota" value="${esc(cfg().minRota)}"></label>
         <label>RN OFF (setores 101–103): rota válida com ao menos<input type="number" min="0" data-cfg="minOff" value="${esc(cfg().minOff)}"></label>
+        <label>Meta KPI 12 · Conversão Prospect (%)<input type="number" min="0" step="0.5" data-cfg="metaProspect" value="${esc(cfg().metaProspect)}"></label>
       </div>
       <span class="hint">Promotor: "Executado" só com 100% (todos os itens aplicáveis com Sim). % = itens Sim ÷ itens aplicáveis (N/A sai da conta).</span>
     </section>
@@ -1538,8 +1552,6 @@ function viewCadastros() {
       <span class="hint">${nuvemOk() ? 'Conectado à nuvem: seus dados já ficam guardados lá. O backup em arquivo é opcional (cópia extra).' : 'Os dados ficam só neste aparelho. Faça backup com frequência e guarde o arquivo (Drive, e-mail…), ou conecte à nuvem.'}</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="primary" data-act="export">Exportar backup</button>
-        <button data-act="import">Importar backup / lançamentos</button>
-        <input type="file" id="importfile" hidden>
       </div>
     </section>
   </div>`;
@@ -2049,7 +2061,7 @@ function textoRel() {
    ========================================================================= */
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
-const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm'];
+const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect'];
 const nv = () => (S.config.nuvem = S.config.nuvem || {});
 const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
 const isoN = (x) => (x ? new Date(x).toISOString() : '');
@@ -2138,6 +2150,13 @@ async function baixar() {
     for (const row of rows) {
       desde = row.servidor_em;
       const at = isoN(row.atualizado);
+      if (row.store === 'base' && row.id === 'prospects') {
+        if (!row.deleted && Array.isArray(row.data?.linhas) && (row.data.em || '') > (S.config.prospects?.em || '')) {
+          S.config.prospects = row.data; S.config.prospEnviadoEm = row.data.em; total++;
+          toast(`Prospects atualizados pela nuvem (${row.data.linhas.length} visitas)`);
+        }
+        continue;
+      }
       if (row.store === 'base' && row.id === 'clientes') {
         const em = row.data?.meta?.em || at;
         if (!row.deleted && Array.isArray(row.data?.lista) && em > (S.config.baseImportada?.em || '')) {
@@ -2193,6 +2212,13 @@ async function enviar() {
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // prospects (KPI 12): uma linha só
+  const pr = S.config.prospects;
+  if (pr?.em && S.config.prospEnviadoEm !== pr.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'prospects', data: pr, deleted: false, atualizado: isoN(pr.em) }]) });
+    S.config.prospEnviadoEm = pr.em;
   }
   // base de clientes: uma linha só, enviada quando houver importação nova neste aparelho
   const bi = S.config.baseImportada;
@@ -2299,6 +2325,205 @@ function cardNuvem() {
 }
 
 /* =========================================================================
+   LEITOR DE XLSX (sem biblioteca): XLSX é um ZIP com XMLs dentro.
+   Usa só o que o navegador já tem (DecompressionStream + DOMParser).
+   ========================================================================= */
+async function lerXlsx(file) {
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('não parece um arquivo .xlsx');
+  const total = dv.getUint16(eocd + 10, true), td = new TextDecoder();
+  let p = dv.getUint32(eocd + 16, true);
+  const arqs = {};
+  for (let k = 0; k < total && dv.getUint32(p, true) === 0x02014b50; k++) {
+    const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    arqs[td.decode(buf.subarray(p + 46, p + 46 + nl))] = { metodo: dv.getUint16(p + 10, true), tam: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+    p += 46 + nl + el + cl;
+  }
+  const ler = async (nome) => {
+    const f = arqs[nome]; if (!f) return '';
+    const ini = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+    const dados = buf.subarray(ini, ini + f.tam);
+    if (f.metodo === 0) return td.decode(dados);
+    return new Response(new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+  const xml = (t) => new DOMParser().parseFromString(t, 'application/xml');
+  const tags = (el, n) => [...el.getElementsByTagNameNS('*', n)];
+  const ss = [];
+  const ssx = await ler('xl/sharedStrings.xml');
+  if (ssx) for (const si of tags(xml(ssx), 'si')) ss.push(tags(si, 't').map((t) => t.textContent).join(''));
+  const planilha = Object.keys(arqs).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => parseInt(a.match(/\d+/)) - parseInt(b.match(/\d+/)))[0];
+  if (!planilha) throw new Error('planilha não encontrada no arquivo');
+  const col = (ref) => { let c = 0; for (const ch of ref.replace(/\d+/g, '')) c = c * 26 + ch.charCodeAt(0) - 64; return c - 1; };
+  const linhas = [];
+  for (const r of tags(xml(await ler(planilha)), 'row')) {
+    const ln = [];
+    for (const c of tags(r, 'c')) {
+      const t = c.getAttribute('t'), v = tags(c, 'v')[0]?.textContent, ref = c.getAttribute('r');
+      let val;
+      if (t === 's') val = ss[Number(v)] ?? '';
+      else if (t === 'inlineStr') val = tags(c, 't').map((x) => x.textContent).join('');
+      else if (t === 'str' || t === 'b' || t === 'e') val = v ?? '';
+      else val = v != null && v !== '' ? Number(v) : '';
+      ln[ref ? col(ref) : ln.length] = val;
+    }
+    const idx = r.getAttribute('r') ? Number(r.getAttribute('r')) - 1 : linhas.length;
+    linhas[idx] = Array.from(ln, (x) => x ?? '');
+  }
+  return Array.from(linhas, (x) => x || []);
+}
+/* data vinda do Excel (número de série) ou texto → AAAA-MM-DD */
+function dataPlanilha(v) {
+  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+  const s = String(v || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return brToIso(s);
+}
+
+/* =========================================================================
+   SPO — KPI 12 Conversão Prospect
+   ========================================================================= */
+const PROSP_COLS = { data: 'data', setor: 'rn / setor', nome: 'nome do pdv', doc: 'documento', end: 'endereco google', tel: 'telefone google', horario: 'horario no dia',
+  gps: 'gps', foto: 'link foto', cadastrado: 'prospect cadastrado', resposta: 'resposta survey', cadEf: 'cadastro efetivo', compEf: 'comprador efetivo',
+  unbpdv: 'unb/pdv', dataInc: 'data inclusao pdv', dataCompra: 'data primeira compra', operacao: 'operacao', gv: 'nome gv' };
+
+async function importProspects(file) {
+  let rows;
+  try {
+    if (/\.csv$/i.test(file.name)) {
+      const b = await file.arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+      const first = t.slice(0, t.indexOf('\n'));
+      rows = parseCSV(t, first.split(';').length >= first.split(',').length ? ';' : ',');
+    } else rows = await lerXlsx(file);
+  } catch (e) { alert(`Não consegui ler "${file.name}": ${e.message}`); return; }
+  const hi = rows.findIndex((r) => r.some((c) => norm(c) === 'nome do pdv'));
+  if (hi < 0) { alert('Arquivo não reconhecido: não achei a coluna "Nome do PDV". Use a exportação do BI de Prospects (aba Planificador/Export).'); return; }
+  const head = rows[hi].map((h) => norm(h));
+  const ix = Object.fromEntries(Object.entries(PROSP_COLS).map(([k, h]) => [k, head.indexOf(h)]));
+  const g = (r, k) => (ix[k] >= 0 ? r[ix[k]] : '');
+  const linhas = [];
+  for (const r of rows.slice(hi + 1)) {
+    const data = dataPlanilha(g(r, 'data')), nome = String(g(r, 'nome')).trim();
+    if (!data || !nome) continue; // ignora "Total", "Filtros aplicados" e linhas vazias
+    const end = String(g(r, 'end')).trim();
+    linhas.push({ data, setor: String(g(r, 'setor')).trim(), nome, doc: String(g(r, 'doc')).trim(), end, tel: String(g(r, 'tel')).trim(),
+      horario: String(g(r, 'horario')).trim(), gps: String(g(r, 'gps')).trim(), foto: !!String(g(r, 'foto')).trim(),
+      cadastrado: String(g(r, 'cadastrado')).trim(), resposta: String(g(r, 'resposta')).trim(),
+      cadEf: Number(g(r, 'cadEf')) === 1, compEf: Number(g(r, 'compEf')) === 1 || !!dataPlanilha(g(r, 'dataCompra')),
+      unbpdv: String(g(r, 'unbpdv')).trim(), dataInc: dataPlanilha(g(r, 'dataInc')), dataCompra: dataPlanilha(g(r, 'dataCompra')),
+      key: `${norm(nome)}|${norm(end)}` });
+  }
+  if (!linhas.length) { alert('Nenhuma visita de prospect encontrada no arquivo.'); return; }
+  const unicos = new Set(linhas.map((l) => l.key)).size, ds = linhas.map((l) => l.data).sort();
+  if (!confirm(`Importar ${linhas.length} visitas de prospect (${unicos} prospects únicos), de ${fmtBR(ds[0])} a ${fmtBR(ds[ds.length - 1])}?\n\nSubstitui a lista anterior de prospects. Suas marcações (falei com o RN / acompanhei / visitei) continuam.`)) return;
+  S.config.prospects = { em: new Date().toISOString(), arquivo: file.name, linhas };
+  await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
+  render(); toast(`${linhas.length} visitas de prospect importadas`);
+}
+
+const prospLinhas = () => S.config.prospects?.linhas || [];
+function triDe(d) { const y = +d.slice(0, 4), q = Math.floor((+d.slice(5, 7) - 1) / 3); return { de: iso(new Date(y, q * 3, 1)), ate: iso(new Date(y, q * 3 + 3, 0)), nome: `${q + 1}º tri ${y}` }; }
+function rnDoSetorNum(setor) { const n = Number(setor); return n ? S.colaboradores.find((c) => c.tipo === 'RN' && c.setor && Number(c.setor) === n && c.ativo !== false) || null : null; }
+const rnProsp = (l) => rnDoSetorNum(l.setor)?.nome || `Setor ${l.setor || '?'}`;
+function stProsp(l) {
+  if (l.compEf) return ['comprador', 'Comprou ✓'];
+  if (l.cadEf) return ['cadastrado', 'Cadastro efetivo'];
+  if (norm(l.cadastrado) === 'sim') return ['validar', 'RN cadastrou · validar documento'];
+  if (l.cadastrado) return ['respondido', 'Não cadastrou'];
+  return l.data < today() ? ['semresp', 'RN não respondeu'] : ['aguardando', l.data === today() ? 'Hoje' : 'Planejado'];
+}
+const prospHoje = () => prospLinhas().filter((l) => l.data === today());
+const prospNoDia = (d) => prospLinhas().filter((l) => l.data === d).length;
+const acaoProsp = (l) => S.notas.find((n) => n.id === `pr|${l.key}|${l.data}`) || {};
+
+function viewProspect() {
+  const P = S.config.prospects;
+  const input = '<input type="file" id="prospfile" accept=".xlsx,.csv" hidden>';
+  if (!P?.linhas?.length) return `<section class="card"><header><h3>🎯 KPI 12 · Conversão Prospect</h3></header>
+      <span class="hint">Importe a exportação do <b>BI Novos Cadastros Compradores → Prospecção</b> (o arquivo .xlsx com Data, RN/Setor, Nome do PDV, Prospect Cadastrado, Comprador Efetivo…). Pode importar aqui ou em Cadastros → Importações.</span>
+      <button class="primary" data-act="prosp-import" style="justify-self:start">Importar prospects (.xlsx)</button>${input}</section>`;
+  const L = P.linhas;
+  // tentativa: ordem da visita dentro do mesmo prospect
+  const tent = {}, totTent = {};
+  for (const l of [...L].sort((a, b) => a.data.localeCompare(b.data))) { totTent[l.key] = (totTent[l.key] || 0) + 1; tent[`${l.key}|${l.data}`] = totTent[l.key]; }
+  // ---- KPI do trimestre ----
+  const T = triDe(ui.prospTri || today());
+  const LT = L.filter((l) => l.data >= T.de && l.data <= T.ate);
+  const porKey = {};
+  for (const l of LT) { const k = porKey[l.key] = porKey[l.key] || { key: l.key, nome: l.nome, end: l.end, setor: l.setor, visitas: [], resp: false, cad: false, comp: false }; k.visitas.push(l); if (l.cadastrado) k.resp = true; if (l.cadEf) k.cad = true; else if (norm(l.cadastrado) === 'sim') k.validar = true; if (l.compEf) k.comp = true; }
+  const U = Object.values(porKey), nU = U.length, comp = U.filter((u) => u.comp).length, cad = U.filter((u) => u.cad).length, resp = U.filter((u) => u.resp).length;
+  const meta = Number(cfg().metaProspect) || 8, real = nU ? comp / nU : 0, ating = meta ? real / (meta / 100) : 0;
+  const precisa = Math.max(0, Math.ceil((meta / 100) * nU) - comp);
+  const barra = (n, txt) => `<div class="fun"><span class="fun-l">${txt}</span><span class="fun-b"><i style="width:${nU ? Math.max(n ? 2 : 0, (n / nU) * 100) : 0}%"></i></span><b>${n}</b></div>`;
+  // ---- dia ----
+  const dia = ui.prospDia || today();
+  const doDia = L.filter((l) => l.data === dia).sort((a, b) => rnProsp(a).localeCompare(rnProsp(b)) || a.nome.localeCompare(b.nome));
+  const datas = [...new Set(L.map((l) => l.data))].sort();
+  const prox = datas.filter((d) => d > dia).slice(0, 5), ant = datas.filter((d) => d < dia).slice(-1)[0];
+  const card = (l) => {
+    const [cls, txt] = stProsp(l), a = acaoProsp(l), rn = rnDoSetorNum(l.setor), id = `${l.key}|${l.data}`;
+    const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.nome} ${l.end}`)}`;
+    return `<div class="prosp ${cls}">
+      <div class="pl1"><b>${esc(l.nome)}</b><span class="pst ${cls}">${txt}</span></div>
+      <small>${esc(rn ? rn.nome : 'Setor ' + l.setor)}${rn ? ` <span class="muted">(setor ${esc(l.setor)})</span>` : ''} · tentativa ${tent[id] || 1} de ${totTent[l.key]}${l.horario && !/nao disponivel/i.test(l.horario) ? ' · 🕘 ' + esc(l.horario) : ''}${l.gps ? ' · GPS ' + esc(l.gps) : ''}</small>
+      <small>📍 <a href="${maps}" target="_blank" rel="noopener">${esc(l.end || 'ver no mapa')}</a>${l.tel ? ` · 📞 <a href="tel:${esc(l.tel.replace(/\D/g, ''))}">${esc(l.tel)}</a>` : ''}</small>
+      ${l.resposta ? `<small>💬 ${esc(l.resposta)}</small>` : ''}${l.unbpdv ? `<small>✓ Cadastro ${esc(l.unbpdv)}${l.dataInc ? ' em ' + fmtBR(l.dataInc) : ''}${l.dataCompra ? ' · 1ª compra ' + fmtBR(l.dataCompra) : ''}</small>` : ''}
+      <div class="pacoes">${[['falei', 'Falei com o RN'], ['acompanhei', 'Acompanhei a visita'], ['visitei', 'Visitei eu mesmo']].map(([c, t]) => `<label><input type="checkbox" data-pr="${esc(id)}" data-campo="${c}" ${a[c] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+    </div>`;
+  };
+  // ---- por RN (trimestre) ----
+  // por RN: cada visita conta para o RN que a recebeu (o mesmo prospect pode cair para RNs diferentes)
+  const grp = {};
+  for (const l of LT) {
+    const nm = rnProsp(l), x = grp[nm] = grp[nm] || { nm, keys: new Set(), visitas: 0, resp: new Set(), cad: new Set(), comp: new Set(), semresp: 0 };
+    x.keys.add(l.key); x.visitas++;
+    if (l.cadastrado) x.resp.add(l.key); if (l.cadEf) x.cad.add(l.key); if (l.compEf) x.comp.add(l.key);
+    if (!l.cadastrado && l.data < today()) x.semresp++;
+  }
+  const linhasRN = Object.values(grp).map((x) => ({ nm: x.nm, unicos: x.keys.size, visitas: x.visitas, resp: x.resp.size, cad: x.cad.size, comp: x.comp.size, semresp: x.semresp }))
+    .sort((a, b) => a.nm.startsWith('Setor') - b.nm.startsWith('Setor') || b.unicos - a.unicos);
+
+  return `<section class="card kpi12">
+      <header><h3>🎯 KPI 12 · Conversão Prospect</h3>
+        <span class="tri-nav"><button class="icon sm" data-act="prosp-tri" data-d="-3" aria-label="Trimestre anterior">‹</button><b>${T.nome}</b><button class="icon sm" data-act="prosp-tri" data-d="3" aria-label="Próximo trimestre">›</button></span></header>
+      <div class="k12">
+        <div class="k12-big"><b class="${real * 100 >= meta ? 'okc' : 'late'}">${(real * 100).toFixed(1).replace('.', ',')}%</b><span>${comp} comprador(es) ÷ ${nU} prospects únicos planejados</span>
+          <small>Meta ${meta}% · atingimento ${Math.round(ating * 100)}%${precisa ? ` · faltam <b>${precisa}</b> comprador(es)` : ' · meta batida ✓'}</small></div>
+        <div class="funil">${barra(nU, 'Planejados')}${barra(resp, 'Respondidos')}${barra(cad, 'Cadastro efetivo')}${barra(comp, 'Compradores')}</div>
+      </div>
+      ${U.filter((u) => u.validar && !u.cad).length ? `<div class="banner">⚠️ ${U.filter((u) => u.validar && !u.cad).length} prospect(s) que o RN disse ter cadastrado mas não aparecem como cadastro efetivo: ${esc(U.filter((u) => u.validar && !u.cad).map((u) => u.nome).join(', '))}. Confira o documento (CNPJ/CPF) na tarefa.</div>` : ''}
+      <span class="hint">Conta só prospect cadastrado (documento certo na tarefa) com 1ª compra entregue no trimestre. Base: ${esc(P.arquivo)} · importada ${new Date(P.em).toLocaleDateString('pt-BR')}.</span>
+    </section>
+
+    <section class="card">
+      <div class="prod-head">
+        <button class="icon sm" data-act="prosp-dia" data-d="${ant || ''}" ${ant ? '' : 'disabled'} aria-label="Dia anterior com prospect">‹</button>
+        <b class="prod-mes">${dia === today() ? '📍 Hoje, ' : ''}${DIAS[dow(dia)]} ${fmtBR(dia)} · ${doDia.length} prospect(s)</b>
+        <button class="icon sm" data-act="prosp-dia" data-d="${prox[0] || ''}" ${prox[0] ? '' : 'disabled'} aria-label="Próximo dia com prospect">›</button>
+      </div>
+      <div class="chips pdias">${dia !== today() ? `<button class="sm" data-act="prosp-dia" data-d="${today()}">Hoje (${prospNoDia(today())})</button>` : ''}${prox.map((d) => `<button class="sm" data-act="prosp-dia" data-d="${d}">${DIAS[dow(d)]} ${fmtBR(d)} (${prospNoDia(d)})</button>`).join('')}</div>
+      ${doDia.length ? `<div class="plist">${doDia.map(card).join('')}</div>` : '<span class="hint">Nenhum prospect planejado neste dia.</span>'}
+    </section>
+
+    <section class="card">
+      <header><h3>Por RN · ${T.nome}</h3></header>
+      <div class="tbl"><table class="cob cli"><thead><tr><th>RN</th><th>Prospects</th><th>Visitas</th><th>Resp.</th><th>Cadastr.</th><th>Compr.</th><th>Sem resp.</th></tr></thead>
+      <tbody>${linhasRN.map((x) => `<tr><td>${esc(x.nm)}</td><td><b>${x.unicos}</b></td><td>${x.visitas}</td><td>${x.resp}</td><td>${x.cad}</td><td><b class="${x.comp ? 'okc' : ''}">${x.comp}</b></td><td class="${x.semresp ? 'late' : ''}">${x.semresp}</td></tr>`).join('')}
+      <tr class="tot"><td>Total</td><td><b>${nU}</b></td><td>${LT.length}</td><td>${resp}</td><td>${cad}</td><td><b>${comp}</b></td><td>${linhasRN.reduce((n, x) => n + x.semresp, 0)}</td></tr></tbody></table></div>
+      <span class="hint">Cada visita conta para o RN que a recebeu; o total de prospects é único (um prospect pode ter caído para mais de um RN). "Sem resp." = visitas já passadas sem a tarefa (formulário) respondida.</span>
+    </section>
+
+    <details class="card"><summary><b>Todos os prospects do ${T.nome} (${nU})</b></summary>
+      <div class="list">${U.sort((a, b) => (b.comp - a.comp) || (b.cad - a.cad) || (b.resp - a.resp) || a.nome.localeCompare(b.nome)).map((u) => { const ult = u.visitas.sort((a, b) => b.data.localeCompare(a.data))[0], [cls, txt] = stProsp(ult);
+        return `<div class="item"><span class="main"><b>${esc(u.nome)}</b><small>${esc(rnDoSetorNum(u.setor)?.nome || 'Setor ' + u.setor)} · ${u.visitas.length} tentativa(s) · última ${fmtBR(ult.data)}${ult.resposta ? ' · ' + esc(ult.resposta) : ''}</small></span><span class="pst ${u.comp ? 'comprador' : u.cad ? 'cadastrado' : u.validar ? 'validar' : cls}">${u.comp ? 'Comprou ✓' : u.cad ? 'Cadastro efetivo' : u.validar ? 'Validar documento' : txt}</span></div>`; }).join('')}</div>
+    </details>
+    <div><button data-act="prosp-import">Atualizar prospects (.xlsx)</button>${input}</div>`;
+}
+
+/* =========================================================================
    CLIENTES — cadastros sem compra e novos cadastros (da base de clientes)
    ========================================================================= */
 const brToIso = (x) => { const m = String(x || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
@@ -2311,7 +2536,12 @@ function grupoRN(c) {
 const visitado = (cod) => S.visitas.some((v) => v.codigo === cod);
 
 function viewClientes() {
-  if (!S.clientes.length) return '<div class="empty">Importe a base de clientes em Cadastros para ver esta aba.</div>';
+  const abas = (t) => `<div class="tabs" role="tablist">
+      <button class="${t === 'prosp' ? 'on' : ''}" data-act="cli-tab" data-t="prosp">🎯 Prospect (KPI 12)</button>
+      <button class="${t === 'sem' ? 'on' : ''}" data-act="cli-tab" data-t="sem">Sem compra</button>
+      <button class="${t === 'novos' ? 'on' : ''}" data-act="cli-tab" data-t="novos">Novos cadastros</button></div>`;
+  if (!ui.cliTab || ui.cliTab === 'prosp') return abas('prosp') + viewProspect();
+  if (!S.clientes.length) return abas(ui.cliTab) + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
   const temData = S.clientes.some((c) => c.dataCadastro);
   const mes = ui.cliMes || today().slice(0, 7);
   const [y, m] = mes.split('-').map(Number);
@@ -2329,13 +2559,13 @@ function viewClientes() {
   const linhas = Object.values(grupos).sort((a, b) => (a.key.startsWith('set:') - b.key.startsWith('set:')) || a.nome.localeCompare(b.nome) || a.setor.localeCompare(b.setor));
   const filtro = ui.cliRN && grupos[ui.cliRN] ? ui.cliRN : '';
   const q = norm(ui.cliBusca);
-  const lista = base.filter((c) => (!filtro || grupoRN(c).key === filtro) && (!q || norm(`${c.id} ${c.fantasia} ${c.razao} ${c.bairro} ${c.cidade}`).includes(q)))
+  const diaHoje = DIA_VDE[dow(today())];
+  const fv = ui.cliVde === 'hoje' ? diaHoje : ui.cliVde || '';
+  const lista = base.filter((c) => (!filtro || grupoRN(c).key === filtro) && (!fv || (c.diaVisita || '').split('/').includes(fv)) && (!q || norm(`${c.id} ${c.fantasia} ${c.razao} ${c.bairro} ${c.cidade}`).includes(q)))
     .sort((a, b) => brToIso(b.dataCadastro).localeCompare(brToIso(a.dataCadastro)) || nomeCli(a).localeCompare(nomeCli(b)));
   const totNovosCompra = novos.filter((c) => String(c.ultimaCompra || '').trim()).length, totNovosVisit = novos.filter((c) => visitado(c.id)).length;
 
-  return `<div class="tabs" role="tablist">
-      <button class="${tab === 'sem' ? 'on' : ''}" data-act="cli-tab" data-t="sem">Sem compra (${semCompra.length})</button>
-      <button class="${tab === 'novos' ? 'on' : ''}" data-act="cli-tab" data-t="novos">Novos cadastros (${novos.length})</button></div>
+  return `${abas(tab)}
     ${!temData ? '<div class="banner">Reimporte o CSV da base de clientes (Cadastros → Importar CSV da base) para trazer a <b>data de cadastro</b>. Só precisa uma vez.</div>' : ''}
     ${tab === 'novos' ? `<div class="prod-head card" style="margin-bottom:12px"><button class="icon sm" data-act="cli-mes" data-d="-1" aria-label="Mês anterior">‹</button><b class="prod-mes">${nomeMes}</b><button class="icon sm" data-act="cli-mes" data-d="1" aria-label="Próximo mês">›</button></div>` : ''}
     <div class="kpis">
@@ -2361,11 +2591,13 @@ function viewClientes() {
       <input class="search" type="search" placeholder="Buscar PDV…" value="${esc(ui.cliBusca)}" data-input="cliBusca">
       <div class="tb-actions"><button data-act="cli-csv">Exportar lista</button></div>
     </div>
-    <h2 class="sec">${tab === 'novos' ? 'Novos cadastros' : 'PDVs sem compra'}${filtro ? ' · ' + esc(grupos[filtro].nome) : ''} (${lista.length})</h2>
+    <div class="chips vdefil"><span class="hint">🚚 Dia do VDE:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cliVde || '') === v ? 'on' : ''}" data-act="cli-vde" data-v="${v}">${t}</button>`).join('')}</div>
+    <h2 class="sec">${tab === 'novos' ? 'Novos cadastros' : 'PDVs sem compra'}${filtro ? ' · ' + esc(grupos[filtro].nome) : ''}${fv ? ' · VDE ' + fv : ''} (${lista.length})</h2>
     ${lista.length ? `<div class="list">${lista.map((c) => { const g = grupoRN(c), dc = brToIso(c.dataCadastro), comprou = String(c.ultimaCompra || '').trim();
         return `<button class="item" data-act="pdv-detail" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b>
           <small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(g.nome)}${g.nome === 'Sem RN' ? ' (setor ' + esc(g.setor) + ')' : ''}</small>
-          <small>cadastro ${dc ? fmtBR(dc) + '/' + dc.slice(2, 4) : '—'}${tab === 'novos' ? (comprou ? ` · comprou ${esc(c.ultimaCompra.slice(0, 5))}` : ' · <b class="late">sem compra</b>') : (dc ? ` · há ${diasEntre(dc, today())} dia(s)` : '')}${vdeDias(c.id) ? ' · 🚚 VDE ' + esc(vdeDias(c.id)) : ''}</small></span>
+          <small>cadastro ${dc ? fmtBR(dc) + '/' + dc.slice(2, 4) : '—'}${tab === 'novos' ? (comprou ? ` · comprou ${esc(c.ultimaCompra.slice(0, 5))}` : ' · <b class="late">sem compra</b>') : (dc ? ` · há ${diasEntre(dc, today())} dia(s)` : '')}${vdeDias(c.id) && !(c.diaVisita || '').split('/').includes(diaHoje) ? ' · 🚚 VDE ' + esc(vdeDias(c.id)) : ''}</small>
+          ${(c.diaVisita || '').split('/').includes(diaHoje) ? '<small class="vde junto">🚚 VDE visita hoje</small>' : ''}</span>
           <span class="icons">${visitado(c.id) ? '✓ visitado' : ''}${pendAbertas(c.id).length ? ' ⚠️' : ''}</span></button>`; }).join('')}</div>`
       : '<div class="empty">Nada por aqui.</div>'}`;
 }
@@ -2504,6 +2736,12 @@ const ACTIONS = {
   'nv-criar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || p.length < 6) { toast('E-mail e senha com 6+ caracteres'); return; } try { await nuvemEntrar(e, p, true); render(); } catch (err) { alert('Não foi possível criar a conta: ' + err.message); } },
   'nv-sync': () => sincronizar(true),
   'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; render(); },
+  'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
+  'prosp-import': () => $('#prospfile').click(),
+  'prosp-dia': (b) => { if (b.dataset.d) { ui.prospDia = b.dataset.d; render(); } },
+  'prosp-tri': (b) => { const x = parse((ui.prospTri || today()).slice(0, 8) + '01'); ui.prospTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
+  'spo-hoje': () => { ui.cliTab = 'prosp'; ui.prospDia = today(); if (route().name === 'clientes') render(); else location.hash = '#/clientes'; },
+  'prosp-ir': (b) => { ui.cliTab = 'prosp'; ui.prospDia = b.dataset.d; location.hash = '#/clientes'; },
   'cli-rn': (b) => { ui.cliRN = ui.cliRN === b.dataset.k ? '' : b.dataset.k; render(); },
   'cli-mes': (b) => { const [y, m] = (ui.cliMes || today().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + Number(b.dataset.d), 1); ui.cliMes = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); },
   'cli-csv': exportClientesCSV,
@@ -2550,6 +2788,12 @@ document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'importfile' && t.files[0]) { importBackup(t.files[0]); t.value = ''; return; }
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
+  if (t.id === 'prospfile' && t.files[0]) { importProspects(t.files[0]); t.value = ''; return; }
+  if (t.dataset.pr) {
+    const id = `pr|${t.dataset.pr}`, n = S.notas.find((x) => x.id === id) || { id };
+    n[t.dataset.campo] = t.checked; n.em = new Date().toISOString(); await save('notas', n);
+    toast(t.checked ? 'Marcado ✓' : 'Desmarcado'); return;
+  }
   if (t.dataset.pend) {
     const p = S.pendencias.find((x) => x.id === t.dataset.pend);
     p.resolvida = t.checked; p.resolvidaEm = t.checked ? today() : null; if (!t.checked) p.solucao = ''; await save('pendencias', p);
