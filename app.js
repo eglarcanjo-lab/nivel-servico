@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1150,6 +1150,7 @@ async function importBase(file) {
   S.clientes = ativos; buildIndex();
   S.config.baseImportada = { em: new Date().toISOString(), arquivo: file.name, ativos: ativos.length };
   await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
   render(); toast(`${ativos.length} clientes ativos importados`);
 }
 
@@ -1178,7 +1179,7 @@ function viewCadastros() {
         <span class="muted">Importada em</span><b>${bi ? new Date(bi.em).toLocaleString('pt-BR') : 'nunca'}</b>
         ${bi ? `<span class="muted">Arquivo</span><span>${esc(bi.arquivo)}</span>` : ''}
         <span class="muted">PDVs com local salvo</span><b>${S.pdvInfo.filter((x) => x.lat != null).length}</b></div>
-      <span class="hint">Importe o CSV "BASE DE CLIENTES" exportado do sistema. Só os PDVs com status <b>Ativo</b> entram. Reimportar atualiza a base sem perder suas localizações, pendências e visitas.</span>
+      <span class="hint">Importe o CSV "BASE DE CLIENTES" exportado do sistema. Só os PDVs com status <b>Ativo</b> entram. Reimportar atualiza a base sem perder suas localizações, pendências e visitas.${nuvemOk() ? ' <b>Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.</b>' : ''}</span>
       <div><button class="primary" data-act="base-import">Importar CSV da base</button><input type="file" id="basefile" hidden></div>
       ${S.clientes.length ? `<input type="search" placeholder="Consultar cliente: código, nome, bairro…" value="${esc(ui.baseBusca)}" data-input="baseBusca">
         ${res.length ? `<div class="list">${res.map((c) => `<button class="item" data-act="pdv-detail" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)} · setor ${esc(c.setor)}</small></span><span class="icons">${pendAbertas(c.id).length ? '⚠️' : ''}${geo(c.id) ? '📍' : ''}</span></button>`).join('')}</div>` : q ? '<span class="hint">Nada encontrado.</span>' : ''}` : ''}
@@ -1745,7 +1746,7 @@ function textoRel() {
    NUVEM (Supabase) — sincronização automática entre celular e PC
    - Funciona offline: tudo é salvo no aparelho; quando há sinal, envia e recebe.
    - Vence o registro alterado por último. Exclusões também viajam.
-   - Base de clientes (CPF/CNPJ) NÃO vai para a nuvem.
+   - Base de clientes: vai inteira numa linha só (protegida pelo login), importada uma vez em qualquer aparelho.
    ========================================================================= */
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
@@ -1838,6 +1839,16 @@ async function baixar() {
     for (const row of rows) {
       desde = row.servidor_em;
       const at = isoN(row.atualizado);
+      if (row.store === 'base' && row.id === 'clientes') {
+        const em = row.data?.meta?.em || at;
+        if (!row.deleted && Array.isArray(row.data?.lista) && em > (S.config.baseImportada?.em || '')) {
+          await dbClear('clientes'); await dbPutMany('clientes', row.data.lista);
+          S.clientes = row.data.lista; buildIndex();
+          S.config.baseImportada = row.data.meta; S.config.baseEnviadaEm = em; total++;
+          toast(`Base de clientes atualizada pela nuvem (${row.data.lista.length} ativos)`);
+        }
+        continue;
+      }
       if (row.store === 'config' && row.id === 'listas') {
         if (!row.deleted && at > (S.config.listasEm || '')) { for (const k of LISTAS) if (row.data?.[k] != null) S.config[k] = row.data[k]; S.config.listasEm = at; }
         continue;
@@ -1878,6 +1889,13 @@ async function enviar() {
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // base de clientes: uma linha só, enviada quando houver importação nova neste aparelho
+  const bi = S.config.baseImportada;
+  if (bi?.em && S.clientes.length && S.config.baseEnviadaEm !== bi.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'clientes', data: { meta: bi, lista: S.clientes }, deleted: false, atualizado: isoN(bi.em) }]) });
+    S.config.baseEnviadaEm = bi.em;
   }
   // fotos ainda não enviadas
   let fotos = 0;
@@ -1935,7 +1953,7 @@ function cardNuvem() {
   if (!NUVEM.key || NUVEM.key.startsWith('__')) return '';
   if (!nuvemOk()) return `<section class="card sync" id="nuvem-card">
       <header><h3>☁️ Nuvem — sincronização automática</h3></header>
-      <span class="hint">Entre com o mesmo e-mail e senha no celular e no PC. A partir daí, o que você lançar num aparece no outro sozinho quando houver sinal. Sem sinal, tudo continua funcionando. A base de clientes não vai para a nuvem.</span>
+      <span class="hint">Entre com o mesmo e-mail e senha no celular e no PC. A partir daí, o que você lançar num aparece no outro sozinho quando houver sinal. Sem sinal, tudo continua funcionando. A base de clientes também sincroniza: importe o CSV em um aparelho só.</span>
       <label>E-mail<input id="nv-email" type="email" autocomplete="username" value="${esc(n.email)}"></label>
       <label>Senha<input id="nv-senha" type="password" autocomplete="current-password" minlength="6"></label>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="nv-entrar">Entrar</button><button data-act="nv-criar">Criar minha conta</button></div>
