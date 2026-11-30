@@ -1,6 +1,7 @@
 // Service worker: deixa o app funcionando sem internet.
-// Estratégia: responde do cache na hora e atualiza em segundo plano quando houver sinal.
-const CACHE = 'ns-v3';
+// Com sinal: busca a versão mais nova (até 4 s) e guarda no cache.
+// Sem sinal (ou rede lenta): usa o que está no cache.
+const CACHE = 'ns-v4';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -18,13 +19,15 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(
-    caches.open(CACHE).then(async (c) => {
-      const hit = await c.match(req, { ignoreSearch: true });
-      const net = fetch(req)
-        .then((r) => { if (r.ok) c.put(req, r.clone()); return r; })
-        .catch(() => hit);
-      return hit || net;
-    })
-  );
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE);
+    const net = fetch(req, { cache: 'no-cache' }).then((r) => { if (r.ok) c.put(req, r.clone()); return r; });
+    const timeout = new Promise((res) => setTimeout(res, 4000, null));
+    try {
+      const r = await Promise.race([net, timeout]);
+      if (r) return r;
+    } catch { /* offline */ }
+    const hit = await c.match(req, { ignoreSearch: true });
+    return hit || net;
+  })());
 });

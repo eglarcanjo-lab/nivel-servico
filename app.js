@@ -6,6 +6,8 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
+const APP_VERSION = '4';
+
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1035,7 +1037,7 @@ function viewCadastros() {
         ${bi ? `<span class="muted">Arquivo</span><span>${esc(bi.arquivo)}</span>` : ''}
         <span class="muted">PDVs com local salvo</span><b>${S.pdvInfo.filter((x) => x.lat != null).length}</b></div>
       <span class="hint">Importe o CSV "BASE DE CLIENTES" exportado do sistema. Só os PDVs com status <b>Ativo</b> entram. Reimportar atualiza a base sem perder suas localizações, pendências e visitas.</span>
-      <div><button class="primary" data-act="base-import">Importar CSV da base</button><input type="file" id="basefile" accept=".csv,text/csv" hidden></div>
+      <div><button class="primary" data-act="base-import">Importar CSV da base</button><input type="file" id="basefile" hidden></div>
       ${S.clientes.length ? `<input type="search" placeholder="Consultar cliente: código, nome, bairro…" value="${esc(ui.baseBusca)}" data-input="baseBusca">
         ${res.length ? `<div class="list">${res.map((c) => `<button class="item" data-act="pdv-detail" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)} · setor ${esc(c.setor)}</small></span><span class="icons">${pendAbertas(c.id).length ? '⚠️' : ''}${geo(c.id) ? '📍' : ''}</span></button>`).join('')}</div>` : q ? '<span class="hint">Nada encontrado.</span>' : ''}` : ''}
     </section>
@@ -1066,7 +1068,7 @@ function viewCadastros() {
       </div>
     </section>
     <section class="card">
-      <header><h3>Backup</h3></header>
+      <header><h3>Backup</h3><small style="margin-left:auto">app versão ${APP_VERSION}</small></header>
       <div class="kv">
         <span class="muted">Compromissos</span><b>${S.agenda.length}</b>
         <span class="muted">Visitas</span><b>${S.visitas.length}</b>
@@ -1079,7 +1081,7 @@ function viewCadastros() {
         <button class="primary" data-act="export">Exportar backup</button>
         <button data-act="export-fotos">Backup com fotos</button>
         <button data-act="import">Importar backup / lançamentos</button>
-        <input type="file" id="importfile" accept="application/json,.json" hidden>
+        <input type="file" id="importfile" hidden>
       </div>
     </section>
   </div>`;
@@ -1222,7 +1224,9 @@ async function relinkCodigo(antigo, novo) {
 
 async function importBackup(file) {
   let data;
-  try { data = JSON.parse(await file.text()); } catch { alert('Arquivo inválido.'); return; }
+  try { data = JSON.parse((await file.text()).replace(/^﻿/, '')); } catch (e) {
+    alert(`Não consegui ler "${file.name}" (${Math.round(file.size / 1024)} KB).\nEscolha o arquivo .json do backup ou dos lançamentos.\n\nDetalhe: ${e.message}`); return;
+  }
   if (data.app !== 'nivel-servico') { alert('Este arquivo não é um backup do app Nível de Serviço.'); return; }
   if (data.tipo === 'lancamentos') { await importLancamentos(data); return; }
   if (!confirm(`Substituir TODOS os dados deste aparelho pelo backup de ${new Date(data.exportado).toLocaleString('pt-BR')}?\n(${data.agenda?.length || 0} compromissos, ${data.visitas?.length || 0} visitas, ${data.clientes?.length || 0} clientes${data.fotos ? `, ${data.fotos.length} fotos` : ''})`)) return;
@@ -1384,5 +1388,14 @@ window.addEventListener('offline', netStatus);
   netStatus();
   render();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // quando chega versão nova do app, recarrega uma vez para usá-la
+    const tinha = !!navigator.serviceWorker.controller;
+    let recarregou = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!tinha || recarregou || dlg.open) return;
+      recarregou = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+  }
 })();
