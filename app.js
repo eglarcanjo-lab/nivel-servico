@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -748,15 +748,15 @@ function openPdvDetail(cod) {
 /* =========================================================================
    MINHA AGENDA
    ========================================================================= */
-function weekNav(extra = '') {
-  const w = ui.week;
+function weekNav(extra = '', botaoHoje = true) {
+  const w = ui.week, atual = monday(today()) === w;
   return `<div class="toolbar">
     <div class="weeknav">
       <button class="icon" data-act="wk" data-d="-7" aria-label="Semana anterior">‹</button>
-      <div class="wklabel"><b>${fmtBR(w)} – ${fmtBR(addDays(w, 5))}</b><small>${mesAno(w)}</small></div>
+      <button class="wklabel ghost" data-act="wk-today" title="Voltar para a semana atual"><b>${fmtBR(w)} – ${fmtBR(addDays(w, 5))}</b><small>${atual ? 'esta semana' : mesAno(w) + ' · toque p/ voltar'}</small></button>
       <button class="icon" data-act="wk" data-d="7" aria-label="Próxima semana">›</button>
     </div>
-    <div class="tb-actions"><button class="ghost" data-act="wk-today">Hoje</button>${extra}</div>
+    <div class="tb-actions">${botaoHoje ? '<button class="ghost" data-act="wk-today">Hoje</button>' : ''}${extra}</div>
   </div>`;
 }
 
@@ -764,8 +764,7 @@ function viewAgenda() {
   const w = ui.week, fim = addDays(w, 6);
   const ents = S.agenda.filter((a) => a.data >= w && a.data <= fim);
   const days = DIAS_SEMANA.map((i) => addDays(w, i - 1));
-  return weekNav(`<button class="ghost" data-act="copy-week">Copiar semana anterior</button><button class="primary" data-act="new-entry" data-date="${today() >= w && today() <= fim ? today() : w}">+ Novo</button>`)
-    + resumoSemana(ents)
+  return weekNav(`<button class="primary" data-act="new-entry" data-date="${today() >= w && today() <= fim ? today() : w}">+ Novo</button>`, false)
     + `<div class="week">${days.map((d) => dayCard(d, ents.filter((a) => a.data === d))).join('')}</div>`;
 }
 
@@ -794,18 +793,16 @@ function resumoSemana(ents) {
 
 function dayCard(d, list) {
   const isToday = d === today();
-  const dia = list.filter((a) => a.turno === 'D');
+  const ord = (a, b) => (a.criado || '').localeCompare(b.criado || '');
+  // vários compromissos por turno: todos aparecem, na ordem em que foram lançados
   const slot = (t) => {
-    const items = list.filter((a) => a.turno === t);
-    const empty = !items.length && !dia.length;
-    return `<div class="slot"><span class="slot-lbl">${TURNOS[t]}</span>
-      ${items.map(entryChip).join('')}
-      ${empty ? `<button class="add-slot" data-act="new-entry" data-date="${d}" data-turno="${t}">+ ${TURNOS[t]}</button>` : ''}</div>`;
+    const items = list.filter((a) => a.turno === t).sort(ord);
+    return items.length ? `<div class="slot"><span class="slot-lbl">${TURNOS[t]}${items.length > 1 ? ` · ${items.length}` : ''}</span>${items.map(entryChip).join('')}</div>` : '';
   };
+  const corpo = slot('D') + slot('M') + slot('T');
   return `<section class="day ${isToday ? 'today' : ''}">
     <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${isToday ? '<span class="tag">hoje</span>' : ''}</header>
-    ${dia.length ? `<div class="slot"><span class="slot-lbl">Dia todo</span>${dia.map(entryChip).join('')}</div>` : ''}
-    ${slot('M')}${slot('T')}
+    ${corpo || '<span class="hint">Livre</span>'}
   </section>`;
 }
 
