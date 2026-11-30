@@ -424,3 +424,8 @@ main > .card, main > .grid2, main > section { margin-bottom: 12px; }
 .sync.err::before { content: '⚠️'; }
 .sync.err { border-color: var(--danger); }
 @media (min-width: 900px) { .sync { order: 3; } .sync + .net { order: 4; } }
+
+/* ===== v9: conferência da nuvem ===== */
+.diag { display: grid; gap: 6px; background: var(--surface-2); border-radius: 10px; padding: 10px; }
+.kv3 { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 16px; font-size: 14px; align-items: baseline; }
+.kv3 b, .kv3 small { text-align: right; }

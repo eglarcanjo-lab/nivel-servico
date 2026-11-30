@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1884,7 +1884,10 @@ async function baixar() {
 async function enviar() {
   const n = nv(), corte = n.lastPush || '', agora = new Date().toISOString();
   const rows = [];
-  for (const s of CLOUD_STORES) for (const o of S[s]) if (isoN(o.atualizado) > corte) rows.push({ store: s, id: o.id, data: o, deleted: false, atualizado: isoN(o.atualizado) });
+  for (const s of CLOUD_STORES) for (const o of S[s]) {
+    const at = isoN(o.atualizado || o.criado) || '2000-01-01T00:00:00.000Z';
+    if (!corte || at > corte) rows.push({ store: s, id: o.id, data: o, deleted: false, atualizado: at });
+  }
   for (const d of S.config.excluidos || []) if (CLOUD_STORES.includes(d.s) && d.em > corte) rows.push({ store: d.s, id: d.id, data: null, deleted: true, atualizado: d.em });
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
@@ -1948,6 +1951,22 @@ function desenharNuvem() {
   el.className = `sync ${st[0]}`; el.title = st[1]; el.setAttribute('aria-label', st[1]);
 }
 
+async function diagNuvem() {
+  const el = $('#nv-diag'); if (!el) return;
+  el.innerHTML = '<b>Conferência</b><span class="hint">consultando a nuvem…</span>';
+  try {
+    const r = await api('/rest/v1/registros?select=store,deleted&limit=10000');
+    const rows = await r.json();
+    const nuv = {}; for (const x of rows) if (!x.deleted) nuv[x.store] = (nuv[x.store] || 0) + 1;
+    const nomes = { agenda: 'Compromissos', visitas: 'Visitas', pendencias: 'Pendências', planos: 'Planos de ação', materiais: 'Materiais', colaboradores: 'Equipe', pdvs: 'PDVs dos promotores', pdvInfo: 'Dados de PDV', notas: 'Notas' };
+    const linhas = Object.entries(nomes).map(([k, t]) => `<span class="muted">${t}</span><b>${S[k].length}</b><b>${nuv[k] || 0}</b>`).join('');
+    const baseN = nuv.base ? 'sim' : 'não';
+    el.innerHTML = `<b>Conferência</b><div class="kv3"><span></span><small>neste aparelho</small><small>na nuvem</small>${linhas}
+      <span class="muted">Base de clientes</span><b>${S.clientes.length}</b><b>${baseN === 'sim' ? 'enviada' : 'não enviada'}</b></div>
+      <span class="hint">Conta: ${esc(nv().email || '')} · se "na nuvem" estiver zerado, entre no aparelho onde você lançou os dados e use "Reenviar tudo".</span>`;
+  } catch (e) { el.innerHTML = `<b>Conferência</b><span class="err">Não consegui consultar a nuvem: ${esc(e.message)}</span>`; }
+}
+
 function cardNuvem() {
   const n = nv();
   if (!NUVEM.key || NUVEM.key.startsWith('__')) return '';
@@ -1964,7 +1983,15 @@ function cardNuvem() {
       <div class="kv"><span class="muted">Conta</span><b>${esc(n.email || '')}</b>
         <span class="muted">Situação</span><b>${!navigator.onLine ? 'sem sinal (envia quando voltar)' : syncState.rodando ? 'sincronizando…' : syncState.erro ? '⚠️ ' + esc(syncState.erro) : 'em dia ✓'}</b>
         <span class="muted">Última sincronização</span><b>${syncState.ultimo ? new Date(syncState.ultimo).toLocaleString('pt-BR') : n.lastPush ? new Date(n.lastPush).toLocaleString('pt-BR') : '—'}</b></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="nv-sync">Sincronizar agora</button><button class="ghost" data-act="nv-sair">Desconectar</button></div>
+      <div class="diag" id="nv-diag"><b>Conferência</b><span class="hint">toque em "Conferir" para comparar este aparelho com a nuvem</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="nv-sync">Sincronizar agora</button><button data-act="nv-diag">Conferir</button><button class="ghost" data-act="nv-sair">Desconectar</button></div>
+      <details><summary class="hint">Recuperação (se algo não apareceu no outro aparelho)</summary>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button data-act="nv-reenviar">⬆️ Reenviar tudo deste aparelho</button>
+          <button data-act="nv-rebaixar">⬇️ Baixar tudo da nuvem de novo</button>
+        </div>
+        <span class="hint">Nada é apagado: vale sempre a versão mais recente de cada registro.</span>
+      </details>
     </section>`;
 }
 
@@ -2067,6 +2094,14 @@ const ACTIONS = {
   'nv-entrar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || !p) { toast('Informe e-mail e senha'); return; } try { await nuvemEntrar(e, p, false); render(); } catch (err) { alert('Não foi possível entrar: ' + err.message); } },
   'nv-criar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || p.length < 6) { toast('E-mail e senha com 6+ caracteres'); return; } try { await nuvemEntrar(e, p, true); render(); } catch (err) { alert('Não foi possível criar a conta: ' + err.message); } },
   'nv-sync': () => sincronizar(true),
+  'nv-diag': diagNuvem,
+  'nv-reenviar': async () => {
+    if (!confirm('Reenviar para a nuvem todos os registros deste aparelho (agenda, visitas, pendências, planos, base de clientes…)?')) return;
+    // zera a marca de "já enviado": tudo sobe de novo com a data real de cada registro
+    nv().lastPush = ''; S.config.baseEnviadaEm = ''; await saveConfig();
+    await sincronizar(true); diagNuvem();
+  },
+  'nv-rebaixar': async () => { nv().lastPull = ''; await saveConfig(); await sincronizar(true); diagNuvem(); },
   'nv-sair': nuvemSair,
   'ir-nuvem': () => { location.hash = '#/cadastros'; },
   'csv-mat': () => exportCSV('mat'), 'csv-cad': () => exportCSV('cad'),

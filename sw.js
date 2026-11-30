@@ -1,7 +1,7 @@
 // Service worker: deixa o app funcionando sem internet.
 // Com sinal: busca a versão mais nova (até 4 s) e guarda no cache.
 // Sem sinal (ou rede lenta): usa o que está no cache.
-const CACHE = 'ns-v8';
+const CACHE = 'ns-v9';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
