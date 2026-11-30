@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1856,6 +1856,8 @@ async function baixar() {
       if (!CLOUD_STORES.includes(row.store)) continue;
       const arr = S[row.store], i = arr.findIndex((x) => x.id === row.id), loc = i >= 0 ? arr[i] : null;
       if (row.deleted) { if (loc && isoN(loc.atualizado) <= at) { arr.splice(i, 1); await dbDel(row.store, row.id); total++; } continue; }
+      // excluído neste aparelho depois dessa versão: não ressuscita (a exclusão sobe no envio)
+      if (!loc && (S.config.excluidos || []).some((d) => d.s === row.store && d.id === row.id && d.em >= at)) continue;
       if (row.store === 'colaboradores' && !loc) await unificarColab(row.data);
       if (!loc || at > isoN(loc.atualizado)) {
         const o = Object.assign({}, row.data, { atualizado: at });
