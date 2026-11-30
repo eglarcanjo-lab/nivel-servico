@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -465,7 +465,7 @@ const pdvInfo = (cod) => S.pdvInfo.find((x) => x.id === normCod(cod));
 function matItem(m, comPdv) {
   return `<div class="check ${m.entregue ? 'done' : ''}">
     <input type="checkbox" data-mat="${m.id}" ${m.entregue ? 'checked' : ''} aria-label="Entregue">
-    <span class="txt"><b>${esc(m.qtd > 1 ? `${m.qtd}× ` : '')}${esc(m.item)}</b><small>${comPdv === true ? `<a href="#" data-act="pdv-detail" data-cod="${esc(m.codigo)}">${esc(m.nomePdv || m.codigo)}</a> · ` : ''}${m.entregue ? `entregue ${fmtBR(m.entregueEm)}` : `pendente desde ${fmtBR(m.data)}`}${m.obs ? ' · ' + esc(m.obs) : ''}</small></span>
+    <span class="txt"><b>${esc(m.qtd > 1 ? `${m.qtd}× ` : '')}${esc(m.item)}</b><small>${comPdv === true ? (m.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(m.codigo)}">${esc(m.nomePdv || m.codigo)}</a> · ` : 'Geral · ') : ''}${m.entregue ? `entregue ${fmtBR(m.entregueEm)}` : `pendente desde ${fmtBR(m.data)}`}${m.obs ? ' · ' + esc(m.obs) : ''}</small></span>
     <button type="button" class="icon sm danger" data-act="mat-del" data-id="${m.id}" aria-label="Excluir">×</button>
   </div>`;
 }
@@ -724,7 +724,7 @@ function openPdvDetail(cod) {
     <div id="v-geo">${geoBlock(cod)}</div>
     <div class="kv">${kv.map(([k, x]) => `<span class="muted">${k}</span><span>${esc(x)}</span>`).join('')}</div>
     <fieldset class="ckset"><legend>Pendências</legend><div id="v-pend">${pendBlock(cod)}</div>
-      <button type="button" class="sm" data-act="pend-nova-pdv" style="justify-self:start">+ Nova pendência deste PDV</button></fieldset>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="sm" data-act="pend-nova-pdv">+ Nova pendência deste PDV</button><button type="button" class="sm" data-act="mat-novo-pdv">+ Material / brinde</button></div></fieldset>
     <fieldset class="ckset"><legend>Visitas (${vs.length})</legend>
       ${vs.length ? `<div class="checks">${vs.slice(0, 15).map((v) => `<div class="check"><span class="txt"><b>${DIAS[dow(v.data)]} ${fmtBR(v.data)} · ${esc(TIPOS[v.tipo])}${v.colabId ? ' · ' + esc(colabNome(v.colabId)) : ''}</b><small>${v.fotos?.length ? `📷${v.fotos.length} · ` : ''}${esc(v.obs || '')}</small></span><span class="pct ${pctClass(execPct(v.itens), v.tipo)}">${pctTxt(execPct(v.itens))}</span></div>`).join('')}</div>` : '<span class="hint">Nenhuma visita registrada.</span>'}
     </fieldset>
@@ -734,6 +734,7 @@ function openPdvDetail(cod) {
     onClose: render,
     actions: {
       'pend-nova-pdv': () => openNovaPend(cod),
+      'mat-novo-pdv': () => openNovoMat(cod),
       relink: async () => {
         const novo = prompt(`Código do PDV "${nome}":`, '');
         if (novo == null) return;
@@ -942,7 +943,7 @@ function viewPendencias() {
   if (ui.pendTab === 'mat') {
     const list = S.materiais.filter((m) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!m.entregue) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
       .sort((a, b) => a.entregue - b.entregue || (b.data || '').localeCompare(a.data || ''));
-    return tabs + filtro + `<p class="hint">Material de PDV e brindes lançados nas visitas. "Abertas" = pendentes de envio; marque quando entregar.</p>`
+    return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="mat-novo">+ Novo material / brinde</button><span class="hint">"Abertas" = pendentes de envio. Marque a caixa quando entregar; × exclui.</span></div>`
       + (list.length ? `<div class="checks card">${list.map((m) => matItem(m, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
   }
   if (ui.pendTab === 'planos') {
@@ -956,6 +957,53 @@ function viewPendencias() {
     .sort((a, b) => a.resolvida - b.resolvida || (b.criada || '').localeCompare(a.criada || ''));
   return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="pend-nova">+ Nova pendência</button><span class="hint">Lance a qualquer momento, com ou sem PDV. Marque a caixa quando resolver; × exclui.</span></div>`
     + (list.length ? `<div class="checks card">${list.map((p) => pendItem(p, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
+}
+
+function openNovoMat(codPre) {
+  let sel = codPre ? normCod(codPre) : null;
+  const pdvTxt = () => {
+    if (sel === '') return '<b>Geral</b> (sem PDV)';
+    if (!sel) return '<span class="hint">Nenhum PDV escolhido</span>';
+    const c = cliente(sel);
+    return `<b>${esc(nomeCli(c) || S.materiais.find((x) => x.codigo === sel)?.nomePdv || sel)}</b> <small class="muted">${esc(sel)}${c ? ' · ' + esc(c.bairro) + ' · ' + esc(c.cidade) : ''}</small>`;
+  };
+  const lista = (q) => (q.trim() ? buscaClientes(q, 25) : []).map((c) => `<button type="button" class="item" data-act="nm-pick" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)}</small></span></button>`).join('')
+    || (q.trim() ? '<p class="hint">Nada na base.</p>' : '');
+  openDialog(`<h2>Novo material / brinde</h2>
+    <fieldset class="ckset"><legend>PDV</legend>
+      <div id="nm-sel">${pdvTxt()}</div>
+      <input type="search" id="nm-q" placeholder="Buscar PDV: código, nome, bairro…" autocomplete="off" ${codPre ? '' : 'autofocus'}>
+      <div id="nm-list" class="list" style="max-height:240px;overflow:auto" hidden></div>
+      <button type="button" class="sm ghost" data-act="nm-geral" style="justify-self:start">Sem PDV (geral)</button>
+    </fieldset>
+    <div class="row2"><label>Material / brinde<input name="item" list="dl-mat2" placeholder="Ex.: Porta-cervejas"></label>
+      <label>Quantidade<input name="qtd" type="number" min="1" value="1" inputmode="numeric"></label></div>
+    <datalist id="dl-mat2">${cfg().materiais.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+    <fieldset class="seg"><legend>Situação</legend><label><input type="radio" name="st" value="pend" checked><span>A enviar</span></label><label><input type="radio" name="st" value="ok"><span>Entregue</span></label></fieldset>
+    <div class="row2"><label>Data<input type="date" name="data" value="${today()}"></label>
+      <label>Colaborador (opcional)<select name="colabId">${options([...colabs('RN'), ...colabs('PROM')].map((c) => ({ v: c.id, t: c.nome })), '', '—')}</select></label></div>
+    <label>Observação<input name="obs" placeholder="Opcional"></label>
+    <div class="err" id="f-err"></div>
+    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Cancelar</button><button class="primary">Salvar</button></div>`, {
+    onOpen(f) {
+      const q = $('#nm-q', f), l = $('#nm-list', f);
+      q.addEventListener('input', () => { l.innerHTML = lista(q.value); l.hidden = !l.innerHTML; });
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#nm-list [data-act="nm-pick"]')?.click(); } });
+    },
+    actions: {
+      'nm-pick': (b) => { sel = b.dataset.cod; $('#nm-sel').innerHTML = pdvTxt(); $('#nm-list').hidden = true; $('#nm-q').value = ''; dform.querySelector('[name="item"]').focus(); },
+      'nm-geral': () => { sel = ''; $('#nm-sel').innerHTML = pdvTxt(); $('#nm-list').hidden = true; },
+    },
+    async onSubmit(f) {
+      const fd = new FormData(f), item = (fd.get('item') || '').trim(), err = $('#f-err', f);
+      if (sel == null) { err.textContent = 'Escolha o PDV (ou "Sem PDV").'; return false; }
+      if (!item) { err.textContent = 'Informe o material ou brinde.'; return false; }
+      const ok = fd.get('st') === 'ok', data = fd.get('data') || today(), c = sel ? cliente(sel) : null;
+      await save('materiais', { id: uid(), codigo: sel || '', nomePdv: sel ? (nomeCli(c) || S.materiais.find((x) => x.codigo === sel)?.nomePdv || sel) : '', visitaId: '', agendaId: '',
+        colabId: fd.get('colabId') || '', data, item, qtd: Math.max(1, Number(fd.get('qtd')) || 1), entregue: ok, entregueEm: ok ? data : null, obs: (fd.get('obs') || '').trim() });
+      toast(ok ? 'Material registrado como entregue' : 'Material a enviar registrado');
+    },
+  });
 }
 
 function openNovaPend(codPre) {
@@ -2141,6 +2189,7 @@ const ACTIONS = {
     if (dlg.open) dlgHandlers.refresh?.(); else render();
   },
   'pend-nova': () => openNovaPend(),
+  'mat-novo': () => openNovoMat(),
   'pend-tab': (b) => { ui.pendTab = b.dataset.tab; saveUI(); if (route().name !== 'pendencias') location.hash = '#/pendencias'; else render(); },
   'pend-filtro': (b) => { ui.pendFiltro = b.dataset.f; saveUI(); render(); },
   'prom-tab': (b) => { ui.promTab = b.dataset.tab; saveUI(); if (route().name !== 'promotores') location.hash = '#/promotores'; else render(); },
