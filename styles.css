@@ -438,3 +438,21 @@ button.wklabel small { text-transform: none; }
 .pdvlist li { align-items: flex-start; }
 .pdvlist li > span { display: grid; gap: 1px; }
 .vde.junto { color: var(--ok); }
+
+/* ===== v22: produtividade ===== */
+.prod-hoje { margin: 0 0 10px; font-size: 14px; }
+.prod-hoje b { font-size: 1.2rem; color: var(--ok); }
+.card.prod { margin-bottom: 12px; }
+.prod-head { display: flex; align-items: center; gap: 8px; }
+.prod-mes { flex: 1; text-align: center; }
+.prod-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.prod-kpis div { display: grid; background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.prod-kpis b { font-size: 1.4rem; line-height: 1.1; }
+.prod-kpis span { font-size: 12px; color: var(--muted); }
+.prod-bars { display: flex; align-items: stretch; gap: 2px; height: 120px; }
+.pb { flex: 1; display: grid; grid-template-rows: 16px 1fr 14px; min-width: 0; }
+.pb i { font-style: normal; font-size: 10px; text-align: center; color: var(--text); align-self: end; }
+.pb span { align-self: end; background: var(--accent); border-radius: 3px 3px 0 0; }
+.pb small { font-size: 9px; text-align: center; color: var(--muted); }
+.pb.fds { background: var(--surface-2); border-radius: 3px; }
+.pb.hj small { color: var(--accent); font-weight: 700; }

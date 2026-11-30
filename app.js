@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '21';
+const APP_VERSION = '22';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -929,23 +929,61 @@ function viewPendencias() {
     <input class="search" type="search" placeholder="Buscar…" value="${esc(ui.pendBusca)}" data-input="pendBusca">
     <div class="tabs" style="margin:0">${(ui.pendTab === 'mat' ? [['abertas', 'A enviar'], ['resolvidas', 'Entregues'], ['todas', 'Todos']] : ui.pendTab === 'planos' ? [['abertas', 'Abertos'], ['resolvidas', 'Concluídos'], ['todas', 'Todos']] : [['abertas', 'Abertas'], ['resolvidas', 'Resolvidas'], ['todas', 'Todas']]).map(([f, t]) => `<button class="${ui.pendFiltro === f ? 'on' : ''}" data-act="pend-filtro" data-f="${f}">${t}</button>`).join('')}</div></div>`;
   const q = norm(ui.pendBusca);
+  const mes = ui.prodMes || today().slice(0, 7);
+  // Abertas: o que falta + o que foi resolvido HOJE (fica riscado até o fim do dia)
+  // Resolvidas: o que foi resolvido no mês escolhido
+  const passa = (feito, quando) => ui.pendFiltro === 'todas' ? true
+    : ui.pendFiltro === 'abertas' ? (!feito || quando === today())
+    : (feito && (quando || '').startsWith(mes));
   if (ui.pendTab === 'mat') {
-    const list = S.materiais.filter((m) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!m.entregue) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
+    const list = S.materiais.filter((m) => passa(m.entregue, m.entregueEm) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
       .sort((a, b) => a.entregue - b.entregue || (!a.entregue ? proxVdeISO(a.codigo).localeCompare(proxVdeISO(b.codigo)) : 0) || (b.data || '').localeCompare(a.data || ''));
-    return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="mat-novo">+ Novo material / brinde</button><span class="hint">A enviar, na ordem da próxima visita do VDE (🚚), para mandar junto com o RN. Marque quando entregar; × exclui.</span></div>`
+    return tabs + filtro + prodBloco(S.materiais.filter((m) => m.entregue).map((m) => m.entregueEm), 'entregue', 'entregues') + `<div class="toolbar"><button class="primary" data-act="mat-novo">+ Novo material / brinde</button><span class="hint">A enviar, na ordem da próxima visita do VDE (🚚), para mandar junto com o RN. Marque quando entregar; × exclui.</span></div>`
       + (list.length ? `<div class="checks card">${list.map((m) => matItem(m, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
   }
   if (ui.pendTab === 'planos') {
-    const list = S.planos.filter((p) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!p.feito) && (!q || norm(`${p.acao} ${p.resp} ${p.origem} ${p.nomePdv || ''}`).includes(q))).sort(planoSort);
-    return tabs + filtro + `<div class="addplano card">
+    const list = S.planos.filter((p) => passa(p.feito, p.feitoEm) && (!q || norm(`${p.acao} ${p.resp} ${p.origem} ${p.nomePdv || ''}`).includes(q))).sort(planoSort);
+    return tabs + filtro + prodBloco(S.planos.filter((p) => p.feito).map((p) => p.feitoEm), 'concluído', 'concluídos') + `<div class="addplano card">
         <input id="pa-acao" placeholder="Novo plano de ação"><input id="pa-resp" placeholder="Responsável"><input id="pa-prazo" type="date" aria-label="Prazo">
         <button data-act="plano-add">Adicionar</button></div>`
       + (list.length ? `<div class="checks card">${list.map(planoItem).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
   }
-  const list = S.pendencias.filter((p) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!p.resolvida) && (!q || norm(`${p.descricao} ${p.nomePdv} ${p.codigo}`).includes(q)))
-    .sort((a, b) => a.resolvida - b.resolvida || (b.criada || '').localeCompare(a.criada || ''));
-  return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="pend-nova">+ Nova pendência</button><span class="hint">Lance a qualquer momento, com ou sem PDV. Marque a caixa quando resolver; × exclui.</span></div>`
+  const list = S.pendencias.filter((p) => passa(p.resolvida, p.resolvidaEm) && (!q || norm(`${p.descricao} ${p.nomePdv} ${p.codigo}`).includes(q)))
+    .sort((a, b) => a.resolvida - b.resolvida || (a.resolvida ? (b.resolvidaEm || '').localeCompare(a.resolvidaEm || '') : (b.criada || '').localeCompare(a.criada || '')));
+  return tabs + filtro + prodBloco(S.pendencias.filter((p) => p.resolvida).map((p) => p.resolvidaEm), 'resolvida', 'resolvidas') + `<div class="toolbar"><button class="primary" data-act="pend-nova">+ Nova pendência</button><span class="hint">Marque a caixa quando resolver: fica riscada hoje e some amanhã. Toque no texto para editar; × exclui.</span></div>`
     + (list.length ? `<div class="checks card">${list.map((p) => pendItem(p, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
+}
+
+/* Produtividade: hoje (na aba aberta) e o mês dia a dia (no filtro de resolvidos) */
+function prodBloco(datas, um, varios) {
+  datas = datas.filter(Boolean);
+  const hj = datas.filter((d) => d === today()).length, ontem = datas.filter((d) => d === addDays(today(), -1)).length;
+  if (ui.pendFiltro !== 'resolvidas') {
+    return `<div class="prod-hoje"><b>${hj}</b> ${hj === 1 ? um : varios} hoje <span class="muted">· ontem ${ontem}</span></div>`;
+  }
+  const mes = ui.prodMes || today().slice(0, 7);
+  const [y, m] = mes.split('-').map(Number), ult = new Date(y, m, 0).getDate();
+  const porDia = Array.from({ length: ult }, (_, i) => datas.filter((d) => d === `${mes}-${pad(i + 1)}`).length);
+  const total = porDia.reduce((a, b) => a + b, 0), max = Math.max(1, ...porDia);
+  const limite = mes === today().slice(0, 7) ? Number(today().slice(8)) : ult;
+  let uteis = 0; for (let i = 1; i <= limite; i++) { const w = dow(`${mes}-${pad(i)}`); if (w <= 5) uteis++; }
+  const melhor = porDia.indexOf(Math.max(...porDia));
+  const nomeMes = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
+  return `<section class="card prod">
+    <div class="prod-head">
+      <button class="icon sm" data-act="prod-mes" data-d="-1" aria-label="Mês anterior">‹</button>
+      <b class="prod-mes">${nomeMes}</b>
+      <button class="icon sm" data-act="prod-mes" data-d="1" aria-label="Próximo mês">›</button>
+    </div>
+    <div class="prod-kpis">
+      <div><b>${total}</b><span>${varios} no mês</span></div>
+      <div><b>${uteis ? f1(total / uteis) : '—'}</b><span>média por dia útil</span></div>
+      <div><b>${total ? porDia[melhor] : '—'}</b><span>${total ? `melhor dia (${pad(melhor + 1)}/${pad(m)})` : 'melhor dia'}</span></div>
+    </div>
+    <div class="prod-bars" role="img" aria-label="${esc(varios)} por dia em ${nomeMes}">
+      ${porDia.map((n, i) => { const d = `${mes}-${pad(i + 1)}`, fds = dow(d) >= 6; return `<div class="pb ${fds ? 'fds' : ''} ${d === today() ? 'hj' : ''}" title="${pad(i + 1)}/${pad(m)} (${DIAS[dow(d)]}): ${n} ${n === 1 ? um : varios}"><i>${n || ''}</i><span style="height:${n ? Math.max(6, Math.round((n / max) * 100)) : 0}%"></span><small>${(i + 1) % 5 === 0 || i === 0 ? i + 1 : ''}</small></div>`; }).join('')}
+    </div>
+  </section>`;
 }
 
 /* fotos ligadas a qualquer registro (pendência etc.); devolve os ids */
@@ -2336,6 +2374,7 @@ const ACTIONS = {
   'mat-novo': () => openNovoMat(),
   'pend-tab': (b) => { ui.pendTab = b.dataset.tab; saveUI(); if (route().name !== 'pendencias') location.hash = '#/pendencias'; else render(); },
   'pend-filtro': (b) => { ui.pendFiltro = b.dataset.f; saveUI(); render(); },
+  'prod-mes': (b) => { const [y, m] = (ui.prodMes || today().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + Number(b.dataset.d), 1); ui.prodMes = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); },
   'prom-tab': (b) => { ui.promTab = b.dataset.tab; saveUI(); if (route().name !== 'promotores') location.hash = '#/promotores'; else render(); },
   'prom-sel': (b) => { ui.promId = b.dataset.id; saveUI(); render(); },
   'pdv-new': () => openPdv(null),
@@ -2407,7 +2446,6 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
   if (t.dataset.pend) {
     const p = S.pendencias.find((x) => x.id === t.dataset.pend);
-    if (t.checked && !dlg.open) { t.checked = false; openPend(p.id, true); return; }
     p.resolvida = t.checked; p.resolvidaEm = t.checked ? today() : null; if (!t.checked) p.solucao = ''; await save('pendencias', p);
     toast(t.checked ? 'Pendência resolvida ✓' : 'Pendência reaberta');
     if (dlg.open) dlgHandlers.refresh?.(); else render();
