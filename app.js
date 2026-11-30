@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1236,7 +1236,7 @@ function viewCadastros() {
         <span class="muted">Último backup</span><b>${ub ? new Date(ub).toLocaleString('pt-BR') : 'nunca'}</b>
         <span class="muted">Armazenamento</span><b id="persist">verificando…</b>
       </div>
-      <span class="hint">Os dados ficam só neste aparelho. Faça backup com frequência e guarde o arquivo (Drive, e-mail…). Para passar do PC para o celular (inclusive a base de clientes), exporte num e importe no outro.</span>
+      <span class="hint">${nuvemOk() ? 'Conectado à nuvem: seus dados já ficam guardados lá. O backup em arquivo é opcional (cópia extra).' : 'Os dados ficam só neste aparelho. Faça backup com frequência e guarde o arquivo (Drive, e-mail…), ou conecte à nuvem.'}</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="primary" data-act="export">Exportar backup</button>
         <button data-act="export-fotos">Backup com fotos</button>
@@ -1931,6 +1931,7 @@ async function sincronizar(avisar) {
   try {
     const recebidos = await baixar();
     const env = await enviar();
+    nv().ultimoOk = new Date().toISOString();
     await saveConfig();
     syncState.ultimo = new Date().toISOString(); syncState.pendente = false;
     if (recebidos) { buildIndex(); if (!dlg.open) render(); }
@@ -2023,6 +2024,12 @@ function render() {
 }
 
 function renderBanner() {
+  if (typeof nuvemOk === 'function' && nuvemOk()) {
+    // nuvem é o backup: só avisa se ficar dias sem conseguir sincronizar
+    const ok = nv().ultimoOk, d = ok ? (Date.now() - new Date(ok)) / 864e5 : 0;
+    $('#banner').innerHTML = ok && d > 3 ? `<div class="banner">⚠️ Há ${Math.floor(d)} dias sem sincronizar com a nuvem. Conecte à internet e abra o app.<button class="sm" data-act="nv-sync">Sincronizar</button></div>` : '';
+    return;
+  }
   const ub = cfg().ultimoBackup, tem = S.agenda.length + S.pdvs.length + S.visitas.length > 0;
   const dias = ub ? (Date.now() - new Date(ub)) / 864e5 : Infinity;
   $('#banner').innerHTML = tem && dias > 7
