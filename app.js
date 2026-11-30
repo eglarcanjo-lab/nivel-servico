@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -102,11 +102,17 @@ const DEFAULT_CFG = {
   checkPROM: ['Abastecimento de Gôndola', 'Precificação', 'FIFO / Validade', 'Limpeza de Geladeira', 'Ponto Extra', 'Planograma', 'Sem Ruptura'],
   tiposCT: ['Comodato', 'Acordo Comercial', 'Bonificação', 'Material de PDV', 'Visibilidade / Espaço', 'Outro'],
   minExec: 100,   // % mínimo para visita RN/independente contar como "Executado"
-  minPdvsRN: 10,  // dia com RN conta se visitar MAIS DE N PDVs
+  minPdvsRN: 10,  // (antigo, não usado)
+  minRota: 10,    // RN ROTA (setor 104 em diante): rota válida com AO MENOS N PDVs no dia
+  minOff: 5,      // RN OFF (setores 101 a 103): rota válida com AO MENOS N PDVs no dia
+  minProm: 1,     // promotor: dia conta com ao menos N PDVs
   npsDims: ['Visita do RN', 'Disponibilidade de Produtos', 'Qualidade na Entrega'],
   materiais: ['Porta-cervejas', 'Porta-guardanapos', 'Avental', 'Cervegela', 'Bandô', 'Cardápio', 'Cartazete', 'Menu', 'Faixa', 'Jogo de mesa', 'Ombrelone', 'Brinde'],
 };
 const cfg = () => S.config;
+/* RN ROTA x RN OFF: automático pelo setor (101–103 = OFF), ou definido no cadastro do RN */
+const modalidade = (c) => c?.modalidade || (c?.setor && Number(c.setor) > 0 && Number(c.setor) <= 103 ? 'OFF' : 'ROTA');
+const minDoColab = (c) => (c?.tipo === 'PROM' ? Number(cfg().minProm) || 1 : (modalidade(c) === 'OFF' ? Number(cfg().minOff) : Number(cfg().minRota)) || 0);
 
 async function load() {
   db = await openDB();
@@ -296,8 +302,9 @@ function routeSection(a) {
   const ex = vs.filter(isExec).length;
   const pend = S.pendencias.filter((p) => p.agendaId === a.id);
   const ct = vs.filter((v) => v.possivelCT === 'Sim').length;
-  const min = Number(cfg().minPdvsRN) || 0;
-  const meta = a.tipo === 'RN' ? `<small class="${vs.length > min ? 'okc' : ''}">${vs.length > min ? '✓ dia válido' : `meta: mais de ${min}`}</small>` : '';
+  const cRN = colab(a.colabId), min = minDoColab(cRN);
+  const doDia = a.tipo === 'RN' ? S.visitas.filter((v) => v.data === a.data && v.colabId === a.colabId && v.tipo === 'RN').length : vs.length;
+  const meta = a.tipo === 'RN' ? `<small class="${doDia >= min ? 'okc' : ''}">${doDia >= min ? '✓ rota válida' : `RN ${modalidade(cRN)}: mín. ${min} PDVs`}</small>` : '';
   return `<div class="kpis">
       <div class="kpi"><b>${vs.length}</b><span>PDVs visitados</span>${meta}</div>
       <div class="kpi"><b>${ex}</b><span>Executados</span><small>${vs.length ? pctTxt(ex / vs.length) : '—'}</small></div>
@@ -1151,7 +1158,7 @@ function viewCadastros() {
   const lista = (tipo, titulo) => `<section class="card">
     <header><h3>${titulo}</h3><button class="sm" data-act="colab-new" data-tipo="${tipo}">+ Adicionar</button></header>
     <div class="list">${colabs(tipo, true).map((c) => `<button class="item ${c.ativo === false ? 'off' : ''}" data-act="colab-edit" data-id="${c.id}">
-      <span class="main"><b>${esc(c.nome)}</b><small>${c.setor ? 'Setor VDE ' + esc(c.setor) : tipo === 'RN' ? 'sem setor' : ''}${c.ativo === false ? ' · inativo' : ''}</small></span><small>Editar</small></button>`).join('') || '<div class="empty">Ninguém cadastrado</div>'}</div>
+      <span class="main"><b>${esc(c.nome)}</b><small>${c.setor ? 'Setor VDE ' + esc(c.setor) : tipo === 'RN' ? 'sem setor' : ''}${tipo === 'RN' ? ` · RN ${modalidade(c)} (mín. ${minDoColab(c)})` : ''}${c.ativo === false ? ' · inativo' : ''}</small></span><small>Editar</small></button>`).join('') || '<div class="empty">Ninguém cadastrado</div>'}</div>
   </section>`;
   const listaTxt = (key, titulo, hint) => `<section class="card">
     <header><h3>${titulo}</h3></header>
@@ -1180,7 +1187,8 @@ function viewCadastros() {
       <header><h3>Regras de execução</h3></header>
       <div class="row2">
         <label>% mínimo p/ "Executado" (RN e independente)<input type="number" min="0" max="100" data-cfg="minExec" value="${esc(cfg().minExec)}"></label>
-        <label>Dia com RN conta com mais de (PDVs)<input type="number" min="0" data-cfg="minPdvsRN" value="${esc(cfg().minPdvsRN)}"></label>
+        <label>RN ROTA (setor 104+): rota válida com ao menos<input type="number" min="0" data-cfg="minRota" value="${esc(cfg().minRota)}"></label>
+        <label>RN OFF (setores 101–103): rota válida com ao menos<input type="number" min="0" data-cfg="minOff" value="${esc(cfg().minOff)}"></label>
       </div>
       <span class="hint">Promotor: "Executado" só com 100% (todos os itens aplicáveis com Sim). % = itens Sim ÷ itens aplicáveis (N/A sai da conta).</span>
     </section>
@@ -1245,6 +1253,7 @@ function openColab(c, tipo) {
       ? `<select name="setor">${options(setores.map(([s, n]) => ({ v: s, t: `${s} — ${n} clientes` })), v.setor, 'Sem setor')}</select>`
       : `<input name="setor" value="${esc(v.setor)}" placeholder="Ex.: 00104 (importe a base para escolher da lista)">`}</label>
     <span class="hint">Com o setor definido, na rota com este RN o app sugere os PDVs do setor no dia de visita.</span>
+    <label>Tipo de RN<select name="modalidade">${options([{ v: 'ROTA', t: 'RN ROTA — mínimo de PDVs da rota' }, { v: 'OFF', t: 'RN OFF — mínimo menor' }], v.modalidade, 'Automático pelo setor (101–103 = OFF)')}</select></label>
     <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="ativo" ${v.ativo !== false ? 'checked' : ''}> Ativo</label>
     <span class="hint">Inativo some das listas, mas o histórico continua.</span>
     <div class="err" id="f-err"></div>
@@ -1253,7 +1262,7 @@ function openColab(c, tipo) {
       const fd = new FormData(f), nome = (fd.get('nome') || '').trim();
       if (!nome) { $('#f-err', f).textContent = 'Informe o nome.'; return false; }
       const ordem = v.ordem ?? Math.max(0, ...S.colaboradores.map((x) => x.ordem ?? 0)) + 1;
-      await save('colaboradores', Object.assign({}, v, { id: v.id || uid(), nome, tipo: fd.get('tipo'), setor: (fd.get('setor') || '').trim(), ativo: fd.get('ativo') === 'on', ordem }));
+      await save('colaboradores', Object.assign({}, v, { id: v.id || uid(), nome, tipo: fd.get('tipo'), setor: (fd.get('setor') || '').trim(), modalidade: fd.get('modalidade') || '', ativo: fd.get('ativo') === 'on', ordem }));
       toast('Salvo');
     },
   });
@@ -1291,7 +1300,7 @@ async function exportCSV(kind) {
     const dims = cfg().npsDims;
     const npsH = [...dims.map((d) => `NPS ${d}`), 'NPS médio', 'Obs NPS'];
     rows = [isP ? [...head, 'Ocorrência / Observação', 'Pendências', 'PDVs no Dia (Promotor)', 'Fotos', ...npsH]
-      : [...head, 'PDV Aderido', 'Pendência', 'Descrição da Pendência', 'Possível CT', 'Tipo de CT', 'Observações', 'PDVs no Dia (RN)', 'Visita Conta? (> mín.)', 'Tipo de rota', 'Fotos', ...npsH]];
+      : [...head, 'PDV Aderido', 'Pendência', 'Descrição da Pendência', 'Possível CT', 'Tipo de CT', 'Observações', 'PDVs no Dia (RN)', 'Rota válida? (≥ mín.)', 'Tipo de rota', 'Fotos', ...npsH]];
     for (const v of vs) {
       const p = execPct(v.itens), aplic = v.itens.filter((i) => i.r !== 'N/A').length, sim = v.itens.filter((i) => i.r === 'Sim').length;
       const base = [brDate(v.data), DIAS[dow(v.data)], v.tipo === 'IND' ? 'Independente' : colabNome(v.colabId), v.codigo, v.nome,
@@ -1300,7 +1309,7 @@ async function exportCSV(kind) {
       const npsC = [...dims.map((d) => v.nps?.[d] || ''), nm == null ? '' : nm.toFixed(1).replace('.', ','), v.npsObs || ''];
       rows.push(isP ? [...base, v.obs, pe.map((x) => x.descricao).join(' | '), n, v.fotos?.length || 0, ...npsC]
         : [...base, v.aderido, pe.length ? 'Sim' : 'Não', pe.map((x) => x.descricao + (x.resolvida ? ' (resolvida)' : '')).join(' | '), v.possivelCT, v.tipoCT, v.obs, n,
-          v.tipo === 'RN' ? (n > (Number(cfg().minPdvsRN) || 0) ? 'Sim' : 'Não') : '', TIPOS[v.tipo], v.fotos?.length || 0, ...npsC]);
+          v.tipo === 'RN' ? (n >= minDoColab(colab(v.colabId)) ? 'Sim' : 'Não') : '', TIPOS[v.tipo], v.fotos?.length || 0, ...npsC]);
     }
     name = `visitas-${isP ? 'promotores' : 'rn'}_${de}_${ate}.csv`;
   } else if (kind === 'pend') {
@@ -1479,7 +1488,56 @@ async function importSync(data) {
 function periodoRel() {
   const d = ui.relData || today();
   if (ui.relMode === 'semana') { const m = monday(d); return [m, addDays(m, 6)]; }
+  if (ui.relMode === 'mes' || ui.relMode === 'tri') {
+    const x = parse(d), m0 = ui.relMode === 'tri' ? Math.floor(x.getMonth() / 3) * 3 : x.getMonth(), n = ui.relMode === 'tri' ? 3 : 1;
+    return [iso(new Date(x.getFullYear(), m0, 1)), iso(new Date(x.getFullYear(), m0 + n, 0))];
+  }
   return [d, d];
+}
+function tituloRel(de, ate) {
+  if (ui.relMode === 'semana') return `Semana ${fmtBR(de)} a ${fmtBR(ate)}`;
+  if (ui.relMode === 'mes') return parse(de).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
+  if (ui.relMode === 'tri') return `${Math.floor(parse(de).getMonth() / 3) + 1}º trimestre ${parse(de).getFullYear()} (${fmtBR(de)} a ${fmtBR(ate)})`;
+  return `${DIAS[dow(de)]}, ${fmtBR(de)}`;
+}
+
+/* Acompanhamento das rotas (igual à aba da planilha): dias de Seg a Sex cobertos, rota válida, execução */
+function cobertura(de, ate) {
+  const vs = S.visitas.filter((v) => v.data >= de && v.data <= ate && (v.tipo === 'RN' || v.tipo === 'PROM'));
+  return [...colabs('RN'), ...colabs('PROM')].map((c) => {
+    const mine = vs.filter((v) => v.colabId === c.id);
+    const porDia = {};
+    for (const v of mine) (porDia[v.data] = porDia[v.data] || []).push(v);
+    const min = minDoColab(c);
+    const dias = Object.entries(porDia).map(([d, l]) => ({ d, n: l.length, ok: l.length >= min })).sort((a, b) => a.d.localeCompare(b.d));
+    const semana = [1, 2, 3, 4, 5].map((k) => {
+      const ds = dias.filter((x) => dow(x.d) === k);
+      return { st: ds.some((x) => x.ok) ? 'ok' : ds.length ? 'baixo' : '', n: ds.reduce((m, x) => Math.max(m, x.n), 0), dias: ds.length };
+    });
+    const av = mine.filter((v) => execPct(v.itens) != null);
+    return {
+      c, mod: c.tipo === 'PROM' ? 'PROM' : modalidade(c), min, dias, diasValidos: dias.filter((x) => x.ok).length, semana,
+      metaPct: semana.filter((x) => x.st === 'ok').length / 5, pdvs: mine.length, clientes: new Set(mine.map((v) => v.codigo)).size,
+      avaliadas: av.length, exec: av.length ? av.filter(isExec).length / av.length : null, execMedia: avg(av.map((v) => execPct(v.itens))),
+      nps: avg(mine.map(npsMedia).filter((m) => m != null)), ultima: dias.length ? dias[dias.length - 1].d : '',
+    };
+  });
+}
+function minhasVisitas(de, ate) {
+  const inP = (d) => d && d >= de && d <= ate;
+  const vs = S.visitas.filter((v) => inP(v.data));
+  const ag = S.agenda.filter((a) => inP(a.data));
+  const av = vs.filter((v) => execPct(v.itens) != null);
+  const diasCampo = [...new Set(vs.map((v) => v.data))].sort();
+  const porTipo = { RN: 0, PROM: 0, IND: 0 }; for (const v of vs) porTipo[v.tipo] = (porTipo[v.tipo] || 0) + 1;
+  return {
+    visitas: vs.length, clientes: new Set(vs.map((v) => v.codigo)).size, diasCampo: diasCampo.length,
+    diasInternos: new Set(ag.filter((a) => a.tipo === 'INT' && a.status !== 'nao').map((a) => a.data)).size,
+    mediaDia: diasCampo.length ? vs.length / diasCampo.length : null, avaliadas: av.length, executados: av.filter(isExec).length,
+    exec: av.length ? av.filter(isExec).length / av.length : null, porTipo,
+    rotas: ag.filter((a) => a.tipo !== 'INT').length, rotasRealizadas: ag.filter((a) => a.tipo !== 'INT' && (a.status === 'ok' || S.visitas.some((v) => v.agendaId === a.id))).length,
+    porDia: diasCampo.map((d) => ({ d, n: vs.filter((v) => v.data === d).length, quem: [...new Set(vs.filter((v) => v.data === d).map((v) => (v.tipo === 'IND' ? 'Independente' : colabNome(v.colabId))))].join(', ') })),
+  };
 }
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const f1 = (n) => (n == null ? '—' : n.toFixed(1).replace('.', ','));
@@ -1527,8 +1585,7 @@ function dadosRel() {
   const planosNovos = S.planos.filter((p) => inP(p.data));
   const planosAtras = S.planos.filter((p) => !p.feito && p.prazo && p.prazo < today());
   const ajustes = S.pdvInfo.filter((i) => inP(i.ajusteEm));
-  const min = Number(cfg().minPdvsRN) || 0;
-  const diasRN = ag.filter((a) => a.tipo === 'RN' && a.data <= today()).map((a) => ({ a, n: S.visitas.filter((v) => v.agendaId === a.id).length }));
+  const cob = cobertura(de, ate), eu = minhasVisitas(de, ate);
   const naoRealizados = ag.filter((a) => a.status === 'nao' || (a.status === 'plan' && a.data < today() && !S.visitas.some((v) => v.agendaId === a.id) && a.tipo !== 'INT'));
 
   // fortalezas e falhas automáticas
@@ -1544,14 +1601,17 @@ function dadosRel() {
   if (pendResolv.length) fort.push(`${pendResolv.length} pendência(s) resolvida(s) no período`);
   if (matEntregue.length) fort.push(`${matEntregue.length} entrega(s) de material/brinde`);
   if (grupos.ins) fal.push(`${grupos.ins} cliente(s) insatisfeito(s) (média NPS abaixo de 3)`);
-  const fracos = diasRN.filter((x) => x.n && x.n <= min);
-  if (fracos.length) fal.push(`${fracos.length} rota(s) com RN abaixo da meta de mais de ${min} PDVs`);
+  const rnCob = cob.filter((x) => x.mod !== 'PROM');
+  const baixos = rnCob.flatMap((x) => x.dias.filter((d) => !d.ok).map((d) => `${x.c.nome} ${fmtBR(d.d)} (${d.n}/${x.min})`));
+  const validos = rnCob.reduce((n, x) => n + x.diasValidos, 0);
+  if (validos) fort.push(`${validos} rota(s) com RN validada(s) no período`);
+  if (baixos.length) fal.push(`Rotas com RN abaixo do mínimo de PDVs: ${baixos.join(', ')}`);
   if (pendNovas.filter((p) => !p.resolvida).length) fal.push(`${pendNovas.filter((p) => !p.resolvida).length} pendência(s) aberta(s) no período ainda sem solução`);
   if (matPend.length) fal.push(`${matPend.length} material(is)/brinde(s) pendente(s) de envio`);
   if (naoRealizados.length) fal.push(`${naoRealizados.length} compromisso(s) da agenda não realizado(s)`);
   if (planosAtras.length) fal.push(`${planosAtras.length} plano(s) de ação atrasado(s)`);
 
-  return { de, ate, vs, ag, dimStats, npsVs, medias, grupos, insatisfeitos, avaliadas, exec, itens, colabs, pendNovas, pendResolv, pendAbertasTot, matEntregue, matPend, planosNovos, planosAtras, ajustes, diasRN, naoRealizados, fort, fal, clientes: new Set(vs.map((v) => v.codigo)).size };
+  return { cob, eu, de, ate, vs, ag, dimStats, npsVs, medias, grupos, insatisfeitos, avaliadas, exec, itens, colabs, pendNovas, pendResolv, pendAbertasTot, matEntregue, matPend, planosNovos, planosAtras, ajustes, naoRealizados, fort, fal, clientes: new Set(vs.map((v) => v.codigo)).size };
 }
 
 function npsBar(s) {
@@ -1564,13 +1624,13 @@ function npsBar(s) {
 
 function viewRelatorio() {
   const R = dadosRel();
-  const titulo = ui.relMode === 'semana' ? `Semana ${fmtBR(R.de)} a ${fmtBR(R.ate)}` : `${DIAS[dow(R.de)]}, ${fmtBR(R.de)}`;
+  const titulo = tituloRel(R.de, R.ate);
   const notaId = `rel-${ui.relMode}-${R.de}`;
   const nota = S.notas.find((n) => n.id === notaId) || {};
   const mediaGeral = avg(R.medias);
   const lista = (xs, vazio) => (xs.length ? `<ul class="bul">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : `<span class="hint">${vazio}</span>`);
   return `<div class="toolbar noprint">
-      <div class="tabs" style="margin:0"><button class="${ui.relMode !== 'semana' ? 'on' : ''}" data-act="rel-mode" data-m="dia">Dia</button><button class="${ui.relMode === 'semana' ? 'on' : ''}" data-act="rel-mode" data-m="semana">Semana</button></div>
+      <div class="tabs" style="margin:0">${[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['tri', 'Trimestre']].map(([m, t]) => `<button class="${(ui.relMode || 'dia') === m ? 'on' : ''}" data-act="rel-mode" data-m="${m}">${t}</button>`).join('')}</div>
       <div class="weeknav"><button class="icon" data-act="rel-nav" data-d="-1" aria-label="Anterior">‹</button>
         <div class="wklabel"><b>${titulo}</b><small>${mesAno(R.de)}</small></div>
         <button class="icon" data-act="rel-nav" data-d="1" aria-label="Próximo">›</button></div>
@@ -1610,6 +1670,28 @@ function viewRelatorio() {
         <label>Minhas observações<textarea rows="3" data-nota="${notaId}" data-campo="falhas" placeholder="O que precisa melhorar…">${esc(nota.falhas)}</textarea></label></section>
     </div>
 
+    <section class="card">
+      <header><h3>Acompanhamento das rotas</h3></header>
+      <span class="hint">Rota válida no dia: RN ROTA com ao menos ${cfg().minRota} PDVs · RN OFF com ao menos ${cfg().minOff} · promotor com ao menos ${cfg().minProm}. Meta: rodar com cada um em todos os dias de Seg a Sex no período.</span>
+      <div class="tbl"><table class="cob"><thead><tr><th>Colaborador</th><th>Tipo</th>${[1, 2, 3, 4, 5].map((k) => `<th>${DIAS[k]}</th>`).join('')}<th>Dias válidos</th><th>% meta</th><th>PDVs</th><th>% exec. rota</th></tr></thead>
+      <tbody>${R.cob.map((x) => `<tr class="${x.pdvs ? '' : 'zero'}"><td>${esc(x.c.nome)}${x.c.setor ? ` <small class="muted">${esc(x.c.setor)}</small>` : ''}</td><td><small>${x.mod === 'PROM' ? 'Promotor' : x.mod}</small> <small class="muted">≥${x.min}</small></td>
+        ${x.semana.map((d) => `<td><span class="cel ${d.st}" title="${d.st === 'ok' ? 'rota válida' : d.st === 'baixo' ? 'rodou, mas abaixo do mínimo' : 'ainda não rodou'}">${d.st === 'ok' ? '✓' : d.st === 'baixo' ? d.n : '·'}</span></td>`).join('')}
+        <td><b>${x.diasValidos}</b>${x.dias.length > x.diasValidos ? ` <small class="muted">de ${x.dias.length}</small>` : ''}</td><td>${pctTxt(x.metaPct)}</td><td>${x.pdvs}</td>
+        <td>${x.exec == null ? '—' : `<span class="pct ${x.exec >= 0.7 ? 'good' : x.exec >= 0.4 ? 'mid' : 'bad'}">${pctTxt(x.exec)}</span>`}</td></tr>`).join('')}</tbody></table></div>
+      <div class="nlegend"><span><i class="cel ok">✓</i> rota válida</span><span><i class="cel baixo">n</i> rodou abaixo do mínimo (n PDVs)</span><span><i class="cel">·</i> não rodou</span><span>% exec. rota = PDVs executados ÷ PDVs avaliados</span></div>
+    </section>
+
+    <section class="card">
+      <header><h3>Minhas visitas</h3></header>
+      <div class="kpis" style="margin:0">
+        <div class="kpi"><b>${R.eu.diasCampo}</b><span>Dias em campo</span><small>${R.eu.diasInternos} dia(s) interno(s)</small></div>
+        <div class="kpi"><b>${R.eu.visitas}</b><span>PDVs visitados</span><small>${R.eu.clientes} clientes · média ${R.eu.mediaDia == null ? '—' : f1(R.eu.mediaDia)}/dia</small></div>
+        <div class="kpi"><b>${R.eu.exec == null ? '—' : pctTxt(R.eu.exec)}</b><span>Execução nas minhas visitas</span><small>${R.eu.executados} de ${R.eu.avaliadas} avaliados</small></div>
+        <div class="kpi"><b>${R.eu.rotasRealizadas}/${R.eu.rotas}</b><span>Rotas realizadas</span><small>RN ${R.eu.porTipo.RN || 0} · Promotor ${R.eu.porTipo.PROM || 0} · Indep. ${R.eu.porTipo.IND || 0} visitas</small></div>
+      </div>
+      ${R.eu.porDia.length ? `<div class="checks">${R.eu.porDia.map((x) => `<div class="check"><span class="txt"><b>${DIAS[dow(x.d)]} ${fmtBR(x.d)} · ${x.n} PDV(s)</b><small>${esc(x.quem)}</small></span></div>`).join('')}</div>` : ''}
+    </section>
+
     ${R.colabs.length ? `<section class="card"><header><h3>Por colaborador</h3></header>
       <div class="tbl"><table><thead><tr><th>Colaborador</th><th>Visitas</th><th>Clientes</th><th>Execução</th><th>NPS</th></tr></thead>
       <tbody>${R.colabs.map((c) => `<tr><td>${esc(c.nome)}</td><td>${c.vs.length}</td><td>${c.clientes}</td><td>${c.exec == null ? '—' : pctTxt(c.exec)}</td><td>${f1(c.nps)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
@@ -1642,7 +1724,7 @@ function viewRelatorio() {
 
 function textoRel() {
   const R = dadosRel();
-  const titulo = ui.relMode === 'semana' ? `Semana ${fmtBR(R.de)} a ${fmtBR(R.ate)}` : `${DIAS[dow(R.de)]} ${fmtBR(R.de)}`;
+  const titulo = tituloRel(R.de, R.ate);
   const nota = S.notas.find((n) => n.id === `rel-${ui.relMode}-${R.de}`) || {};
   const L = [`*Relatório Nível de Serviço — ${titulo}*`, '',
     `Clientes visitados: ${R.clientes} (${R.vs.length} visitas)`,
@@ -1717,7 +1799,12 @@ const ACTIONS = {
   'geo-copy': async (b) => { try { await navigator.clipboard.writeText(b.dataset.ll); toast('Coordenadas copiadas'); } catch { prompt('Coordenadas do PDV:', b.dataset.ll); } },
   'mat-del': async (b) => { if (!confirm('Excluir este lançamento de material?')) return; await remove('materiais', b.dataset.id); if (dlg.open) dlgHandlers.refresh?.(); else render(); },
   'rel-mode': (b) => { ui.relMode = b.dataset.m; saveUI(); render(); },
-  'rel-nav': (b) => { ui.relData = addDays(ui.relData || today(), Number(b.dataset.d) * (ui.relMode === 'semana' ? 7 : 1)); render(); },
+  'rel-nav': (b) => {
+    const k = Number(b.dataset.d), d = ui.relData || today();
+    if (ui.relMode === 'mes' || ui.relMode === 'tri') { const x = parse(d); ui.relData = iso(new Date(x.getFullYear(), x.getMonth() + k * (ui.relMode === 'tri' ? 3 : 1), 1)); }
+    else ui.relData = addDays(d, k * (ui.relMode === 'semana' ? 7 : 1));
+    render();
+  },
   'rel-hoje': () => { ui.relData = today(); render(); },
   'rel-ir': (b) => { ui.relMode = b.dataset.m; ui.relData = today(); saveUI(); if (route().name === 'relatorio') render(); else location.hash = '#/relatorio'; },
   'rel-print': () => window.print(),

@@ -404,3 +404,11 @@ main > .card, main > .grid2, main > section { margin-bottom: 12px; }
   .checks .check input, .check button { display: none; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ===== v6: acompanhamento das rotas ===== */
+.cob td, .cob th { text-align: center !important; white-space: nowrap; }
+.cob td:first-child, .cob th:first-child { text-align: left !important; }
+.cob tr.zero td { color: var(--muted); }
+.cel { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 7px; font-weight: 700; font-size: 13px; font-style: normal; background: var(--surface-2); color: var(--muted); }
+.cel.ok { background: var(--ok-soft); color: var(--ok); }
+.cel.baixo { background: var(--warn-soft); color: var(--warn); }
