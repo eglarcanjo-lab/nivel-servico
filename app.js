@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1258,6 +1258,7 @@ async function importBase(file) {
 function viewCadastros() {
   const lista = (tipo, titulo) => `<section class="card">
     <header><h3>${titulo}</h3><button class="sm" data-act="colab-new" data-tipo="${tipo}">+ Adicionar</button></header>
+    ${colabs(tipo, true).some((c) => provisorio(c.nome) && (c.ativo !== false || !usoColab(c.id))) ? `<button class="sm ghost" data-act="colab-limpar" data-tipo="${tipo}" style="justify-self:start">🧹 Remover os "${tipo === 'RN' ? 'RN' : 'Promotor'} xx" sem nome</button>` : ''}
     <div class="list">${colabs(tipo, true).map((c) => `<button class="item ${c.ativo === false ? 'off' : ''}" data-act="colab-edit" data-id="${c.id}">
       <span class="main"><b>${esc(c.nome)}</b><small>${c.setor ? 'Setor VDE ' + esc(c.setor) : tipo === 'RN' ? 'sem setor' : ''}${tipo === 'RN' ? ` · RN ${modalidade(c)} (mín. ${minDoColab(c)})` : ''}${c.ativo === false ? ' · inativo' : ''}</small></span><small>Editar</small></button>`).join('') || '<div class="empty">Ninguém cadastrado</div>'}</div>
   </section>`;
@@ -1345,6 +1346,24 @@ function viewCadastros() {
   </div>`;
 }
 
+const provisorio = (n) => /^(rn|promotor) \d+$/i.test(String(n || '').trim());
+function usoColab(id) {
+  const n = (arr, f) => arr.filter(f).length;
+  return n(S.agenda, (x) => x.colabId === id) + n(S.visitas, (x) => x.colabId === id) + n(S.pendencias, (x) => x.colabId === id)
+    + n(S.materiais, (x) => x.colabId === id) + n(S.pdvs, (x) => x.promotorId === id);
+}
+async function excluirColab(c) {
+  const uso = usoColab(c.id);
+  if (uso) {
+    if (confirm(`${c.nome} tem ${uso} registro(s) no histórico (agenda, visitas, pendências ou base de PDVs).\n\nExcluir faria esses registros perderem o nome. Prefere marcar como INATIVO? (some das listas e mantém o histórico)\n\nOK = marcar inativo · Cancelar = não fazer nada`)) {
+      await save('colaboradores', Object.assign(c, { ativo: false })); toast(`${c.nome} marcado como inativo`); return true;
+    }
+    return false;
+  }
+  if (!confirm(`Excluir ${c.nome}?`)) return false;
+  await remove('colaboradores', c.id); toast(`${c.nome} excluído`); return true;
+}
+
 function openColab(c, tipo) {
   const v = Object.assign({ tipo, ativo: true }, c);
   const setores = Object.entries(S.clientes.reduce((m, x) => { if (x.setor) m[x.setor] = (m[x.setor] || 0) + 1; return m; }, {})).sort();
@@ -1359,7 +1378,8 @@ function openColab(c, tipo) {
     <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="ativo" ${v.ativo !== false ? 'checked' : ''}> Ativo</label>
     <span class="hint">Inativo some das listas, mas o histórico continua.</span>
     <div class="err" id="f-err"></div>
-    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Cancelar</button><button class="primary">Salvar</button></div>`, {
+    <div class="dlg-actions">${v.id ? '<button type="button" class="danger" data-act="colab-del">Excluir</button>' : ''}<span class="sp"></span><button type="button" class="ghost" data-act="close">Cancelar</button><button class="primary">Salvar</button></div>`, {
+    actions: { 'colab-del': async () => { if (await excluirColab(colab(v.id))) { closeDialog(); render(); } } },
     async onSubmit(f) {
       const fd = new FormData(f), nome = (fd.get('nome') || '').trim();
       if (!nome) { $('#f-err', f).textContent = 'Informe o nome.'; return false; }
@@ -2199,6 +2219,15 @@ const ACTIONS = {
   'pdv-bulk': openBulk,
   'colab-new': (b) => openColab(null, b.dataset.tipo),
   'colab-edit': (b) => openColab(colab(b.dataset.id)),
+  'colab-limpar': async (b) => {
+    const lst = colabs(b.dataset.tipo, true).filter((c) => provisorio(c.nome));
+    const livres = lst.filter((c) => !usoColab(c.id)), presos = lst.filter((c) => usoColab(c.id));
+    if (!lst.length) return;
+    if (!confirm(`Remover ${livres.length} sem uso (${livres.map((c) => c.nome).join(', ') || '—'})?${presos.length ? `\n${presos.length} com histórico (${presos.map((c) => c.nome).join(', ')}) serão marcados como inativos.` : ''}`)) return;
+    for (const c of livres) await remove('colaboradores', c.id);
+    for (const c of presos) await save('colaboradores', Object.assign(c, { ativo: false }));
+    render(); toast('Lista limpa');
+  },
   'save-list': async (b) => {
     const k = b.dataset.key;
     const vals = [...new Set($(`[data-list="${k}"]`).value.split('\n').map((s) => s.trim()).filter(Boolean))];
