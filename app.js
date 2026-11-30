@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '19';
+const APP_VERSION = '20';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -56,8 +56,16 @@ function openDB() {
         if (s === 'fotos') os.createIndex('visitaId', 'visitaId');
       }
     };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => {
+      // se outra aba (versão nova do app) precisar do banco, esta solta e recarrega
+      r.result.onversionchange = () => { r.result.close(); location.reload(); };
+      res(r.result);
+    };
     r.onerror = () => rej(r.error);
+    r.onblocked = () => {
+      const v = document.querySelector('#view');
+      if (v) v.innerHTML = '<div class="empty">O app está aberto em outra aba ou janela.<br>Feche as outras e esta continua sozinha.</div>';
+    };
   });
 }
 function tx(store, mode, fn) {
@@ -471,6 +479,13 @@ function proxVdeISO(cod) {
   for (let i = 0; i < 14 && dias.length; i++) { const d = addDays(today(), i); if (dias.includes(dow(d))) return d; }
   return base || '9999';
 }
+function vdeDias(cod) { const c = cod ? cliente(cod) : null; return c?.diaVisita ? c.diaVisita.split('/').filter(Boolean).join('/') : ''; }
+/* etiqueta curta para listas do promotor; destaca quando o VDE visita no mesmo dia */
+function vdeTag(cod, data) {
+  const dias = vdeDias(cod); if (!dias) return '';
+  const junto = data && dias.split('/').includes(DIA_VDE[dow(data)]);
+  return `<span class="vde ${junto ? 'junto' : ''}" title="${junto ? 'VDE visita no mesmo dia' : 'Dia de visita do VDE'}">🚚 VDE ${esc(dias)}${junto ? ' · mesmo dia' : ''}</span>`;
+}
 function vdeTxt(cod) {
   const c = cod ? cliente(cod) : null;
   if (!c || !c.diaVisita) return '';
@@ -827,7 +842,7 @@ function entryDyn(v) {
   if (v.tipo === 'PROM' && v.colabId && v.data) {
     const ps = pdvsDoDia(v.colabId, v.data);
     html += `<div class="preview"><b style="font-size:13px">Roteiro do promotor em ${DIAS[dow(v.data)]} ${fmtBR(v.data)}: ${ps.length} PDV(s)</b>
-      ${ps.length ? `<ul class="pdvlist">${ps.map((p) => `<li><code>${esc(p.codigo)}</code>${esc(p.nome)}</li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV na base para este dia.</span>'}</div>`;
+      ${ps.length ? `<ul class="pdvlist">${ps.map((p) => `<li><code>${esc(p.codigo)}</code><span>${esc(p.nome)}${vdeTag(p.codigo, v.data)}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV na base para este dia.</span>'}</div>`;
   }
   return html;
 }
@@ -1144,7 +1159,7 @@ function promAgenda() {
       return `<section class="day ${d === today() ? 'today' : ''}">
         <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small><span class="count" style="margin-left:auto">${ps.length} PDV(s)</span></header>
         ${eu.length ? `<span class="pill done" style="width:fit-content">Você acompanha (${eu.map((a) => TURNOS[a.turno]).join(', ')})</span>` : ''}
-        ${ps.length ? `<ul class="pdvlist">${ps.map((p) => `<li><code>${esc(p.codigo)}</code>${esc(p.nome)}</li>`).join('')}</ul>` : '<span class="hint">Sem visitas</span>'}
+        ${ps.length ? `<ul class="pdvlist">${ps.map((p) => `<li><code>${esc(p.codigo)}</code><span>${esc(p.nome)}${vdeTag(p.codigo, d)}</span></li>`).join('')}</ul>` : '<span class="hint">Sem visitas</span>'}
         <button class="add-slot sm" data-act="new-entry" data-date="${d}" data-tipo="PROM" data-colab="${id}">+ Acompanhar neste dia</button>
       </section>`;
     }).join('')}</div>`;
@@ -1159,7 +1174,7 @@ function promBase() {
       <div class="tb-actions"><button class="ghost" data-act="pdv-bulk">Colar lista</button><button class="primary" data-act="pdv-new">+ PDV</button></div>
     </div>
     ${list.length ? `<div class="list">${list.map((p) => `<button class="item ${p.ativo === false ? 'off' : ''}" data-act="pdv-edit" data-id="${p.id}">
-        <span class="main"><b>${esc(p.nome)}</b><small>${esc(p.codigo)}${p.bairro ? ' · ' + esc(p.bairro) : ''}${p.ativo === false ? ' · inativo' : ''}</small></span>
+        <span class="main"><b>${esc(p.nome)}</b><small>${esc(p.codigo)}${p.bairro ? ' · ' + esc(p.bairro) : ''}${p.ativo === false ? ' · inativo' : ''}</small>${vdeDias(p.codigo) ? `<small class="vde">🚚 VDE ${esc(vdeDias(p.codigo))}</small>` : ''}</span>
         <span style="display:grid;justify-items:end;gap:4px"><span class="days">${DIAS_SEMANA.map((d) => `<span class="${p.dias?.includes(d) ? 'on' : ''}">${DIAS[d]}</span>`).join('')}</span>
         <small>${PERIODOS[p.cadaSemanas] || 'Semanal'}</small></span>
       </button>`).join('')}</div>`

@@ -433,3 +433,8 @@ button.wklabel small { text-transform: none; }
 .txt.tap { cursor: pointer; border-radius: 6px; }
 .txt.tap:hover b { text-decoration: underline; }
 .vde { display: inline-block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--rn); }
+
+/* ===== v20: VDE na agenda do promotor ===== */
+.pdvlist li { align-items: flex-start; }
+.pdvlist li > span { display: grid; gap: 1px; }
+.vde.junto { color: var(--ok); }
