@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '22';
+const APP_VERSION = '23';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -345,7 +345,7 @@ function intSection(a) {
       <div class="addplano">
         <input id="pa-acao" placeholder="O que fazer">
         <input id="pa-resp" placeholder="Responsável">
-        <input id="pa-prazo" type="date" aria-label="Prazo">
+        <label class="pa-ent">Data de entrega<input id="pa-prazo" type="date" required></label>
         <button data-act="plano-add" data-agenda="${a.id}">Adicionar</button>
       </div>
       ${planos.length ? `<div class="checks">${planos.map(planoItem).join('')}</div>` : '<span class="hint">Nenhum plano de ação ainda.</span>'}
@@ -353,11 +353,25 @@ function intSection(a) {
 }
 
 const planoSort = (a, b) => (a.feito - b.feito) || (a.prazo || '9').localeCompare(b.prazo || '9');
+/* Plano de ação: o atraso é medido pela data de entrega (campo "prazo") */
+const diasEntre = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+function prazoTxt(p) {
+  if (!p.prazo) return { txt: 'sem data de entrega', cls: '' };
+  if (p.feito) {
+    const fim = p.feitoEm || today(), atraso = diasEntre(p.prazo, fim);
+    return atraso > 0 ? { txt: `concluído ${fmtBR(fim)} · ${atraso} dia(s) de atraso`, cls: 'late' } : { txt: `concluído ${fmtBR(fim)} · no prazo`, cls: 'okc' };
+  }
+  const d = diasEntre(today(), p.prazo);
+  if (d < 0) return { txt: `atrasado há ${-d} dia(s) · entrega era ${fmtBR(p.prazo)}`, cls: 'late' };
+  if (d === 0) return { txt: 'entrega hoje', cls: 'warnc' };
+  return { txt: `entrega ${fmtBR(p.prazo)} · falta(m) ${d} dia(s)`, cls: '' };
+}
+const noPrazo = (p) => p.feito && p.prazo && (p.feitoEm || today()) <= p.prazo;
+
 function planoItem(p) {
-  const late = !p.feito && p.prazo && p.prazo < today();
   return `<div class="check ${p.feito ? 'done' : ''}">
     <input type="checkbox" data-plano="${p.id}" ${p.feito ? 'checked' : ''} aria-label="Concluído">
-    <span class="txt tap" data-act="plano-abrir" data-id="${p.id}" role="button" tabindex="0"><b>${esc(p.acao)}</b><small>${p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : ''}${p.resp ? esc(p.resp) + ' · ' : ''}${p.prazo ? `<span class="${late ? 'late' : ''}">prazo ${fmtBR(p.prazo)}</span>` : 'sem prazo'}${p.feito && p.feitoEm ? ` · feito ${fmtBR(p.feitoEm)}` : ''}${p.origem ? ' · ' + esc(p.origem) : ''}</small></span>
+    <span class="txt tap" data-act="plano-abrir" data-id="${p.id}" role="button" tabindex="0"><b>${esc(p.acao)}</b><small>${p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : ''}${p.resp ? esc(p.resp) + ' · ' : ''}${(() => { const x = prazoTxt(p); return `<span class="${x.cls}">${x.txt}</span>`; })()}${p.origem ? ' · ' + esc(p.origem) : ''}</small></span>
     <button type="button" class="icon sm danger" data-act="plano-del" data-id="${p.id}" aria-label="Excluir">×</button>
   </div>`;
 }
@@ -542,7 +556,7 @@ function openVisita(id) {
       <label>Observação do NPS<textarea name="npsObs" rows="3" placeholder="O que o cliente falou…">${esc(v.npsObs)}</textarea></label>
       <fieldset class="ckset"><legend>Plano de ação</legend>
         <div id="v-planos">${planBlock()}</div>
-        <div class="addrow"><input id="nps-plano" placeholder="Ação para melhorar a satisfação…"><input id="nps-prazo" type="date" aria-label="Prazo" style="max-width:150px"><button type="button" data-act="nps-plano-add">Adicionar</button></div>
+        <div class="addrow"><input id="nps-plano" placeholder="Ação para melhorar a satisfação…"><label class="pa-ent" style="max-width:170px">Data de entrega<input id="nps-prazo" type="date" required></label><button type="button" data-act="nps-plano-add">Adicionar</button></div>
       </fieldset>
     </section>
 
@@ -633,6 +647,7 @@ function openVisita(id) {
   };
   const addNpsPlano = async () => {
     const acao = $('#nps-plano')?.value.trim(); if (!acao) { toast('Descreva o plano de ação'); return; }
+    if (!$('#nps-prazo').value) { toast('Informe a data de entrega'); $('#nps-prazo').focus(); return; }
     await save('planos', { id: uid(), agendaId: v.agendaId, visitaId: v.id, codigo: v.codigo, nomePdv: v.nome, data: v.data, acao, resp: '', prazo: $('#nps-prazo').value || '', feito: false, feitoEm: null, origem: `NPS · ${v.nome}` });
     $('#nps-plano').value = ''; refresh(); toast('Plano de ação adicionado');
   };
@@ -943,8 +958,12 @@ function viewPendencias() {
   }
   if (ui.pendTab === 'planos') {
     const list = S.planos.filter((p) => passa(p.feito, p.feitoEm) && (!q || norm(`${p.acao} ${p.resp} ${p.origem} ${p.nomePdv || ''}`).includes(q))).sort(planoSort);
-    return tabs + filtro + prodBloco(S.planos.filter((p) => p.feito).map((p) => p.feitoEm), 'concluído', 'concluídos') + `<div class="addplano card">
-        <input id="pa-acao" placeholder="Novo plano de ação"><input id="pa-resp" placeholder="Responsável"><input id="pa-prazo" type="date" aria-label="Prazo">
+    const doMes = S.planos.filter((p) => p.feito && (p.feitoEm || '').startsWith(mes) && p.prazo);
+    const atrasadosAgora = S.planos.filter((p) => !p.feito && p.prazo && p.prazo < today()).length;
+    const extra = `<div><b class="${doMes.length && doMes.filter(noPrazo).length / doMes.length < 0.7 ? 'late' : ''}">${doMes.length ? pctTxt(doMes.filter(noPrazo).length / doMes.length) : '—'}</b><span>entregues no prazo</span></div>`;
+    return tabs + filtro + (ui.pendFiltro !== 'resolvidas' && atrasadosAgora ? `<div class="prod-hoje late">⚠️ ${atrasadosAgora} plano(s) atrasado(s)</div>` : '')
+      + prodBloco(S.planos.filter((p) => p.feito).map((p) => p.feitoEm), 'concluído', 'concluídos', extra) + `<div class="addplano card">
+        <input id="pa-acao" placeholder="Novo plano de ação"><input id="pa-resp" placeholder="Responsável"><label class="pa-ent">Data de entrega<input id="pa-prazo" type="date" required></label>
         <button data-act="plano-add">Adicionar</button></div>`
       + (list.length ? `<div class="checks card">${list.map(planoItem).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
   }
@@ -955,7 +974,7 @@ function viewPendencias() {
 }
 
 /* Produtividade: hoje (na aba aberta) e o mês dia a dia (no filtro de resolvidos) */
-function prodBloco(datas, um, varios) {
+function prodBloco(datas, um, varios, extra = '') {
   datas = datas.filter(Boolean);
   const hj = datas.filter((d) => d === today()).length, ontem = datas.filter((d) => d === addDays(today(), -1)).length;
   if (ui.pendFiltro !== 'resolvidas') {
@@ -978,7 +997,7 @@ function prodBloco(datas, um, varios) {
     <div class="prod-kpis">
       <div><b>${total}</b><span>${varios} no mês</span></div>
       <div><b>${uteis ? f1(total / uteis) : '—'}</b><span>média por dia útil</span></div>
-      <div><b>${total ? porDia[melhor] : '—'}</b><span>${total ? `melhor dia (${pad(melhor + 1)}/${pad(m)})` : 'melhor dia'}</span></div>
+      <div><b>${total ? porDia[melhor] : '—'}</b><span>${total ? `melhor dia (${pad(melhor + 1)}/${pad(m)})` : 'melhor dia'}</span></div>${extra}
     </div>
     <div class="prod-bars" role="img" aria-label="${esc(varios)} por dia em ${nomeMes}">
       ${porDia.map((n, i) => { const d = `${mes}-${pad(i + 1)}`, fds = dow(d) >= 6; return `<div class="pb ${fds ? 'fds' : ''} ${d === today() ? 'hj' : ''}" title="${pad(i + 1)}/${pad(m)} (${DIAS[dow(d)]}): ${n} ${n === 1 ? um : varios}"><i>${n || ''}</i><span style="height:${n ? Math.max(6, Math.round((n / max) * 100)) : 0}%"></span><small>${(i + 1) % 5 === 0 || i === 0 ? i + 1 : ''}</small></div>`; }).join('')}
@@ -1094,7 +1113,7 @@ function openPlano(id) {
   const p = S.planos.find((x) => x.id === id); if (!p) return;
   openDialog(`<h2>Plano de ação</h2>
     <label>Ação<textarea name="acao" rows="3">${esc(p.acao)}</textarea></label>
-    <div class="row2"><label>Responsável<input name="resp" value="${esc(p.resp)}"></label><label>Prazo<input type="date" name="prazo" value="${esc(p.prazo)}"></label></div>
+    <div class="row2"><label>Responsável<input name="resp" value="${esc(p.resp)}"></label><label>Data de entrega<input type="date" name="prazo" value="${esc(p.prazo)}" required></label></div>
     ${campoPdv(p.codigo, p.nomePdv)}
     <fieldset class="ckset"><legend>Situação</legend>
       <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="feito" ${p.feito ? 'checked' : ''}> Concluído</label>
@@ -1109,6 +1128,7 @@ function openPlano(id) {
     async onSubmit(f) {
       const fd = new FormData(f), acao = (fd.get('acao') || '').trim();
       if (!acao) { $('#f-err', f).textContent = 'Descreva a ação.'; return false; }
+      if (!fd.get('prazo')) { $('#f-err', f).textContent = 'Informe a data de entrega.'; return false; }
       Object.assign(p, { acao, resp: (fd.get('resp') || '').trim(), prazo: fd.get('prazo') || '', feito: fd.get('feito') === 'on' }, lerPdv(f, p.codigo, p.nomePdv));
       p.feitoEm = p.feito ? (fd.get('feitoEm') || today()) : null;
       await save('planos', p); toast('Plano salvo');
@@ -2320,6 +2340,7 @@ function renderBanner() {
 async function addPlano(agendaId) {
   const acao = $('#pa-acao')?.value.trim();
   if (!acao) { toast('Descreva o plano de ação'); $('#pa-acao')?.focus(); return; }
+  if (!$('#pa-prazo').value) { toast('Informe a data de entrega'); $('#pa-prazo').focus(); return; }
   const a = agendaId ? S.agenda.find((x) => x.id === agendaId) : null;
   await save('planos', { id: uid(), agendaId: agendaId || '', data: today(), acao, resp: $('#pa-resp').value.trim(), prazo: $('#pa-prazo').value || '', feito: false, feitoEm: null, origem: a ? `${a.motivo || whoEntry(a)} ${fmtBR(a.data)}` : 'Avulso' });
   render(); $('#pa-acao')?.focus(); toast('Plano de ação adicionado');

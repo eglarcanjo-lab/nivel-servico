@@ -456,3 +456,10 @@ button.wklabel small { text-transform: none; }
 .pb small { font-size: 9px; text-align: center; color: var(--muted); }
 .pb.fds { background: var(--surface-2); border-radius: 3px; }
 .pb.hj small { color: var(--accent); font-weight: 700; }
+
+/* ===== v23: data de entrega do plano ===== */
+.pa-ent { display: grid; gap: 2px; font-size: 12px; }
+.warnc { color: var(--warn); font-weight: 600; }
+.prod-kpis:has(> div:nth-child(4)) { grid-template-columns: repeat(2, 1fr); }
+@media (min-width: 700px) { .prod-kpis:has(> div:nth-child(4)) { grid-template-columns: repeat(4, 1fr); } }
+.prod-hoje.late { color: var(--danger); font-weight: 600; }
