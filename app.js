@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1173,6 +1173,7 @@ function viewCadastros() {
   const q = ui.baseBusca.trim();
   const res = q ? buscaClientes(q, 30) : [];
   return `<div class="grid2">
+    ${cardNuvem()}
     <section class="card">
       <header><h3>Base de clientes</h3></header>
       <div class="kv"><span class="muted">Clientes ativos</span><b>${S.clientes.length}</b>
@@ -1202,7 +1203,6 @@ function viewCadastros() {
     ${listaTxt('materiais', 'Materiais e brindes (sugestões)', 'Um por linha. Aparecem como sugestão na aba Material da visita.')}
     ${listaTxt('focos', 'Focos do dia/turno', 'Um por linha. Aparecem como opções ao criar um compromisso.')}
     ${listaTxt('motivos', 'Motivos de dia interno', 'Um por linha. Ex.: reunião de quarta, relatórios…')}
-    ${cardNuvem()}
     <section class="card sync">
       <header><h3>🔄 Sincronizar celular ↔ PC (por arquivo)</h3></header>
       <span class="hint">No celular: <b>Enviar meus dados</b> e mande o arquivo para você (WhatsApp, Drive, e-mail). No PC: <b>Receber dados</b> e escolha o arquivo. Junta os dois sem apagar nada; vale a versão mais recente de cada registro. Funciona nos dois sentidos.</span>

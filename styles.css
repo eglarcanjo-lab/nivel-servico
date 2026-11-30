@@ -414,16 +414,16 @@ main > .card, main > .grid2, main > section { margin-bottom: 12px; }
 .cel.baixo { background: var(--warn-soft); color: var(--warn); }
 
 /* ===== v7: indicador da nuvem ===== */
-.sync { margin-left: auto; min-height: 0; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); font-size: 15px; line-height: 1; }
-.sync[hidden] { display: none; }
-.sync + .net { margin-left: 8px; }
-.sync.ok::before { content: '☁️'; }
-.sync.pend::before { content: '⏳'; }
-.sync.run::before { content: '🔄'; }
-.sync.off::before { content: '📴'; }
-.sync.err::before { content: '⚠️'; }
-.sync.err { border-color: var(--danger); }
-@media (min-width: 900px) { .sync { order: 3; } .sync + .net { order: 4; } }
+.top .sync { margin-left: auto; min-height: 0; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); font-size: 15px; line-height: 1; }
+.top .sync[hidden] { display: none; }
+.top .sync + .net { margin-left: 8px; }
+.top .sync.ok::before { content: '☁️'; }
+.top .sync.pend::before { content: '⏳'; }
+.top .sync.run::before { content: '🔄'; }
+.top .sync.off::before { content: '📴'; }
+.top .sync.err::before { content: '⚠️'; }
+.top .sync.err { border-color: var(--danger); }
+@media (min-width: 900px) { .top .sync { order: 3; } .top .sync + .net { order: 4; } }
 
 /* ===== v9: conferência da nuvem ===== */
 .diag { display: grid; gap: 6px; background: var(--surface-2); border-radius: 10px; padding: 10px; }
