@@ -114,17 +114,10 @@ button.sm { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .tabs button { border: 0; background: transparent; min-height: 36px; }
 .tabs button.on { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
 
-/* ===== Resumo da semana ===== */
-.resumo {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 12px; margin-bottom: 12px; display: grid; gap: 10px;
-}
-.resumo .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.resumo .lbl { font-weight: 600; min-width: 110px; }
+/* ===== Etiquetas ===== */
 .pill { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid transparent; }
 .pill.plan { border-color: var(--border); color: var(--text); background: var(--surface); border-style: dashed; }
 .pill.done { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
-.legend { font-size: 12px; color: var(--muted); }
 
 /* ===== Semana (cards dos dias) ===== */
 .week { display: grid; gap: 10px; }
@@ -360,7 +353,6 @@ details summary { cursor: pointer; margin: 6px 0; }
 .matadd button { grid-column: 1 / -1; }
 @media (min-width: 600px) { .matadd { grid-template-columns: 1fr 80px auto auto; } .matadd .seg, .matadd button { grid-column: auto; } }
 .addrow input[type=date] { flex: none; }
-.btnlink { display: flex; align-items: center; justify-content: center; min-height: 48px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-decoration: none; font-weight: 600; }
 /* relatório */
 .grupos { display: flex; flex-wrap: wrap; gap: 6px; }
 .grupos .pill { font-size: 13px; padding: 5px 10px; color: var(--text); background: var(--surface-2); }

@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '17';
+const APP_VERSION = '18';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -104,7 +104,6 @@ const DEFAULT_CFG = {
   checkPROM: ['Abastecimento de Gôndola', 'Precificação', 'FIFO / Validade', 'Limpeza de Geladeira', 'Ponto Extra', 'Planograma', 'Sem Ruptura'],
   tiposCT: ['Comodato', 'Acordo Comercial', 'Bonificação', 'Material de PDV', 'Visibilidade / Espaço', 'Outro'],
   minExec: 100,   // % mínimo para visita RN/independente contar como "Executado"
-  minPdvsRN: 10,  // (antigo, não usado)
   minRota: 10,    // RN ROTA (setor 104 em diante): rota válida com AO MENOS N PDVs no dia
   minOff: 5,      // RN OFF (setores 101 a 103): rota válida com AO MENOS N PDVs no dia
   minProm: 1,     // promotor: dia conta com ao menos N PDVs
@@ -258,8 +257,6 @@ function viewHoje() {
     <div class="ctas">
       <button class="primary" data-act="new-entry" data-date="${d}" data-turno="${turnoAgora}" data-tipo="IND" data-go="1">▶ Rota independente agora</button>
       <button data-act="new-entry" data-date="${d}" data-turno="${turnoAgora}" data-go="1">+ Outro compromisso hoje</button>
-      <a class="btnlink" href="#/relatorio" data-act="rel-ir" data-m="dia">📊 Relatório do dia</a>
-      <a class="btnlink" href="#/relatorio" data-act="rel-ir" data-m="semana">📈 Relatório da semana</a>
     </div>`;
 }
 
@@ -768,29 +765,6 @@ function viewAgenda() {
     + `<div class="week">${days.map((d) => dayCard(d, ents.filter((a) => a.data === d))).join('')}</div>`;
 }
 
-function resumoSemana(ents) {
-  const st = (id) => {
-    const mine = ents.filter((a) => a.colabId === id && (a.tipo === 'RN' || a.tipo === 'PROM'));
-    if (mine.some((a) => a.status === 'ok')) return 'done';
-    if (mine.some((a) => a.status === 'plan' || a.status === 'reag')) return 'plan';
-    return '';
-  };
-  const linha = (titulo, lista) => {
-    const feitos = lista.filter((c) => st(c.id) === 'done').length;
-    const plan = lista.filter((c) => st(c.id)).length;
-    return `<div class="row"><span class="lbl">${titulo} <small>${feitos}/${lista.length}</small></span>
-      ${lista.map((c) => `<span class="pill ${st(c.id)}">${esc(c.nome)}</span>`).join('')}
-      ${plan > feitos ? `<span class="legend">· ${plan - feitos} planejado(s)</span>` : ''}</div>`;
-  };
-  const turnos = (t) => ents.filter((a) => a.tipo === t && a.status !== 'nao').reduce((n, a) => n + (a.turno === 'D' ? 2 : 1), 0);
-  return `<section class="resumo" aria-label="Resumo da semana">
-    ${linha('RNs', colabs('RN'))}
-    ${linha('Promotores', colabs('PROM'))}
-    <div class="row legend">Turnos: ${turnos('RN')} com RN · ${turnos('PROM')} com promotor · ${turnos('IND')} independente · ${turnos('INT')} interno
-      &nbsp;|&nbsp; <span class="pill done">verde</span> = acompanhado &nbsp;<span class="pill plan">tracejado</span> = só planejado</div>
-  </section>`;
-}
-
 function dayCard(d, list) {
   const isToday = d === today();
   const ord = (a, b) => (a.criado || '').localeCompare(b.criado || '');
@@ -910,21 +884,6 @@ function openEntry(a, opts = {}) {
   });
 }
 
-async function copyWeek() {
-  const src = addDays(ui.week, -7);
-  const prev = S.agenda.filter((a) => a.data >= src && a.data <= addDays(src, 6));
-  if (!prev.length) { toast('A semana anterior está vazia'); return; }
-  const ocupado = new Set(S.agenda.filter((a) => a.data >= ui.week && a.data <= addDays(ui.week, 6)).map((a) => `${a.data}|${a.turno}`));
-  const novos = prev.filter((a) => !ocupado.has(`${addDays(a.data, 7)}|${a.turno}`));
-  if (!novos.length) { toast('Os turnos desta semana já estão preenchidos'); return; }
-  if (!confirm(`Copiar ${novos.length} compromisso(s) da semana anterior como "Planejado"? Turnos já preenchidos nesta semana não são alterados.`)) return;
-  for (const a of novos) {
-    const { inicio, fim, notas, ...rest } = a;
-    await save('agenda', Object.assign({}, rest, { id: uid(), data: addDays(a.data, 7), status: 'plan', obs: '', criado: new Date().toISOString() }));
-  }
-  render(); toast(`${novos.length} compromisso(s) copiado(s)`);
-}
-
 /* =========================================================================
    PENDÊNCIAS E PLANOS DE AÇÃO
    ========================================================================= */
@@ -935,7 +894,7 @@ function viewPendencias() {
     <button class="${ui.pendTab === 'mat' ? 'on' : ''}" data-act="pend-tab" data-tab="mat">Material a enviar (${S.materiais.filter((m) => !m.entregue).length})</button></div>`;
   const filtro = `<div class="toolbar">
     <input class="search" type="search" placeholder="Buscar…" value="${esc(ui.pendBusca)}" data-input="pendBusca">
-    <div class="tabs" style="margin:0">${['abertas', 'resolvidas', 'todas'].map((f) => `<button class="${ui.pendFiltro === f ? 'on' : ''}" data-act="pend-filtro" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}</div></div>`;
+    <div class="tabs" style="margin:0">${(ui.pendTab === 'mat' ? [['abertas', 'A enviar'], ['resolvidas', 'Entregues'], ['todas', 'Todos']] : ui.pendTab === 'planos' ? [['abertas', 'Abertos'], ['resolvidas', 'Concluídos'], ['todas', 'Todos']] : [['abertas', 'Abertas'], ['resolvidas', 'Resolvidas'], ['todas', 'Todas']]).map(([f, t]) => `<button class="${ui.pendFiltro === f ? 'on' : ''}" data-act="pend-filtro" data-f="${f}">${t}</button>`).join('')}</div></div>`;
   const q = norm(ui.pendBusca);
   if (ui.pendTab === 'mat') {
     const list = S.materiais.filter((m) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!m.entregue) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
@@ -1072,7 +1031,7 @@ function promAgenda() {
   const days = DIAS_SEMANA.map((i) => addDays(w, i - 1));
   const total = days.reduce((n, d) => n + pdvsDoDia(id, d).length, 0);
   const meus = S.agenda.filter((a) => a.tipo === 'PROM' && a.colabId === id && a.data >= w && a.data <= addDays(w, 6));
-  return weekNav(`<button class="ghost" data-act="prom-tab" data-tab="base">Editar base</button>`)
+  return weekNav(`<button class="ghost" data-act="prom-tab" data-tab="base">Editar base</button>`, false)
     + `<p class="count">${total} visita(s) programada(s) na semana para ${esc(colabNome(id))}.</p>`
     + `<div class="week">${days.map((d) => {
       const ps = pdvsDoDia(id, d);
@@ -1299,17 +1258,6 @@ function viewCadastros() {
     ${listaTxt('materiais', 'Materiais e brindes (sugestões)', 'Um por linha. Aparecem como sugestão na aba Material da visita.')}
     ${listaTxt('focos', 'Focos do dia/turno', 'Um por linha. Aparecem como opções ao criar um compromisso.')}
     ${listaTxt('motivos', 'Motivos de dia interno', 'Um por linha. Ex.: reunião de quarta, relatórios…')}
-    <section class="card sync">
-      <header><h3>🔄 Sincronizar celular ↔ PC (por arquivo)</h3></header>
-      <span class="hint">No celular: <b>Enviar meus dados</b> e mande o arquivo para você (WhatsApp, Drive, e-mail). No PC: <b>Receber dados</b> e escolha o arquivo. Junta os dois sem apagar nada; vale a versão mais recente de cada registro. Funciona nos dois sentidos.</span>
-      <div class="kv"><span class="muted">Último envio</span><b>${cfg().ultimoSync ? new Date(cfg().ultimoSync).toLocaleString('pt-BR') : 'nunca'}</b>
-        <span class="muted">Último recebimento</span><b>${cfg().ultimoSyncRecebido ? new Date(cfg().ultimoSyncRecebido).toLocaleString('pt-BR') : 'nunca'}</b></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="primary" data-act="sync-export">Enviar meus dados</button>
-        <button data-act="sync-export-fotos">Enviar com fotos (45 dias)</button>
-        <button data-act="import">Receber dados</button>
-      </div>
-    </section>
     <section class="card">
       <header><h3>Exportar para planilha</h3></header>
       <span class="hint">Arquivos CSV no mesmo esquema da planilha "Agenda Rota" — abrem direto no Excel.</span>
@@ -1335,7 +1283,6 @@ function viewCadastros() {
       <span class="hint">${nuvemOk() ? 'Conectado à nuvem: seus dados já ficam guardados lá. O backup em arquivo é opcional (cópia extra).' : 'Os dados ficam só neste aparelho. Faça backup com frequência e guarde o arquivo (Drive, e-mail…), ou conecte à nuvem.'}</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="primary" data-act="export">Exportar backup</button>
-        <button data-act="export-fotos">Backup com fotos</button>
         <button data-act="import">Importar backup / lançamentos</button>
         <input type="file" id="importfile" hidden>
       </div>
@@ -1536,20 +1483,6 @@ async function importBackup(file) {
    exclusões viajam junto, nada é substituído em massa.
    ========================================================================= */
 const SYNC_STORES = ['pdvs', 'agenda', 'pdvInfo', 'visitas', 'pendencias', 'planos', 'materiais', 'notas'];
-async function exportSync(comFotos) {
-  const data = { app: 'nivel-servico', tipo: 'sync', versao: 1, exportado: new Date().toISOString(), aparelho: matchMedia('(pointer: coarse)').matches ? 'celular' : 'computador', colaboradores: S.colaboradores, excluidos: S.config.excluidos || [] };
-  for (const s of SYNC_STORES) data[s] = S[s];
-  if (comFotos) {
-    toast('Preparando fotos…');
-    const desde = addDays(today(), -45);
-    data.fotos = await Promise.all((await dbAll('fotos')).filter((f) => (f.data || '') >= desde).map(async (f) => ({ ...f, blob: await blobToDataURL(f.blob) })));
-  }
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const ok = await shareOrDownload(blob, `ns-sync-${data.aparelho}-${today()}${comFotos ? '-fotos' : ''}.json`);
-  if (!ok) return;
-  S.config.ultimoSync = new Date().toISOString(); S.config.ultimoBackup = S.config.ultimoSync; await saveConfig(); render(); toast('Arquivo de sincronização gerado');
-}
-
 async function importSync(data) {
   const newer = (a, b) => (a?.atualizado || '') > (b?.atualizado || '');
   // 1) colaboradores: mesmo id, ou mesmo nome+tipo, ou novo
@@ -1792,11 +1725,11 @@ function viewRelatorio() {
     <section class="card">
       <header><h3>Acompanhamento das rotas</h3></header>
       <span class="hint">Rota válida no dia: RN ROTA com ao menos ${cfg().minRota} PDVs · RN OFF com ao menos ${cfg().minOff} · promotor com ao menos ${cfg().minProm}. Meta: rodar com cada um em todos os dias de Seg a Sex no período.</span>
-      <div class="tbl"><table class="cob"><thead><tr><th>Colaborador</th><th>Tipo</th>${[1, 2, 3, 4, 5].map((k) => `<th>${DIAS[k]}</th>`).join('')}<th>Dias válidos</th><th>% meta</th><th>PDVs</th><th>% exec. rota</th></tr></thead>
+      <div class="tbl"><table class="cob"><thead><tr><th>Colaborador</th><th>Tipo</th>${[1, 2, 3, 4, 5].map((k) => `<th>${DIAS[k]}</th>`).join('')}<th>Dias válidos</th><th>% meta</th><th>PDVs</th><th>% exec. rota</th><th>NPS</th></tr></thead>
       <tbody>${R.cob.map((x) => `<tr class="${x.pdvs ? '' : 'zero'}"><td>${esc(x.c.nome)}${x.c.setor ? ` <small class="muted">${esc(x.c.setor)}</small>` : ''}</td><td><small>${x.mod === 'PROM' ? 'Promotor' : x.mod}</small> <small class="muted">≥${x.min}</small></td>
         ${x.semana.map((d) => `<td><span class="cel ${d.st}" title="${d.st === 'ok' ? 'rota válida' : d.st === 'baixo' ? 'rodou, mas abaixo do mínimo' : 'ainda não rodou'}">${d.st === 'ok' ? '✓' : d.st === 'baixo' ? d.n : '·'}</span></td>`).join('')}
         <td><b>${x.diasValidos}</b>${x.dias.length > x.diasValidos ? ` <small class="muted">de ${x.dias.length}</small>` : ''}</td><td>${pctTxt(x.metaPct)}</td><td>${x.pdvs}</td>
-        <td>${x.exec == null ? '—' : `<span class="pct ${x.exec >= 0.7 ? 'good' : x.exec >= 0.4 ? 'mid' : 'bad'}">${pctTxt(x.exec)}</span>`}</td></tr>`).join('')}</tbody></table></div>
+        <td>${x.exec == null ? '—' : `<span class="pct ${x.exec >= 0.7 ? 'good' : x.exec >= 0.4 ? 'mid' : 'bad'}">${pctTxt(x.exec)}</span>`}</td><td>${f1(x.nps)}</td></tr>`).join('')}</tbody></table></div>
       <div class="nlegend"><span><i class="cel ok">✓</i> rota válida</span><span><i class="cel baixo">n</i> rodou abaixo do mínimo (n PDVs)</span><span><i class="cel">·</i> não rodou</span><span>% exec. rota = PDVs executados ÷ PDVs avaliados</span></div>
     </section>
 
@@ -1810,10 +1743,6 @@ function viewRelatorio() {
       </div>
       ${R.eu.porDia.length ? `<div class="checks">${R.eu.porDia.map((x) => `<div class="check"><span class="txt"><b>${DIAS[dow(x.d)]} ${fmtBR(x.d)} · ${x.n} PDV(s)</b><small>${esc(x.quem)}</small></span></div>`).join('')}</div>` : ''}
     </section>
-
-    ${R.colabs.length ? `<section class="card"><header><h3>Por colaborador</h3></header>
-      <div class="tbl"><table><thead><tr><th>Colaborador</th><th>Visitas</th><th>Clientes</th><th>Execução</th><th>NPS</th></tr></thead>
-      <tbody>${R.colabs.map((c) => `<tr><td>${esc(c.nome)}</td><td>${c.vs.length}</td><td>${c.clientes}</td><td>${c.exec == null ? '—' : pctTxt(c.exec)}</td><td>${f1(c.nps)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
 
     ${R.itens.length ? `<section class="card"><header><h3>Checklist de execução</h3></header>
       <div class="tbl"><table><thead><tr><th>Item</th><th>Sim</th><th>Não</th><th>N/A</th><th>% Sim</th></tr></thead>
@@ -2062,6 +1991,7 @@ async function sincronizar(avisar) {
 }
 function desenharNuvem() {
   const el = $('#sync'); if (!el) return;
+  const net = $('#net'); if (net) net.hidden = nuvemOk();
   if (!nuvemOk()) { el.hidden = true; return; }
   el.hidden = false;
   const st = !navigator.onLine ? ['off', 'Sem sinal: salvo no aparelho, envia quando voltar'] : syncState.rodando ? ['run', 'Sincronizando…']
@@ -2163,7 +2093,6 @@ async function addPlano(agendaId) {
 const ACTIONS = {
   wk: (b) => { ui.week = addDays(ui.week, Number(b.dataset.d)); render(); },
   'wk-today': () => { ui.week = monday(today()); render(); },
-  'copy-week': copyWeek,
   'new-entry': (b) => openEntry({ data: b.dataset.date, turno: b.dataset.turno || 'M', tipo: b.dataset.tipo || 'RN', colabId: b.dataset.colab || '' }, { go: !!b.dataset.go }),
   'edit-entry': (b) => openEntry(S.agenda.find((a) => a.id === b.dataset.id)),
   'entry-start': async (b) => { const a = S.agenda.find((x) => x.id === b.dataset.id); a.inicio = new Date().toISOString(); await save('agenda', a); render(); toast('Bom trabalho! ▶'); },
@@ -2187,15 +2116,13 @@ const ACTIONS = {
     render();
   },
   'rel-hoje': () => { ui.relData = today(); render(); },
-  'rel-ir': (b) => { ui.relMode = b.dataset.m; ui.relData = today(); saveUI(); if (route().name === 'relatorio') render(); else location.hash = '#/relatorio'; },
   'rel-print': () => window.print(),
   'rel-copy': async () => {
     const t = textoRel();
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(t); toast('Resumo copiado: cole no WhatsApp ou e-mail'); } catch { prompt('Copie o resumo:', t); }
   },
-  'sync-export': () => exportSync(false),
-  'sync-export-fotos': () => exportSync(true),
+
   'pdv-detail': (b) => openPdvDetail(b.dataset.cod),
   'plano-add': (b) => addPlano(b.dataset.agenda),
   'plano-del': async (b) => { if (!confirm('Excluir este plano de ação?')) return; await remove('planos', b.dataset.id); if (dlg.open) dlgHandlers.refresh?.(); else render(); },
@@ -2248,7 +2175,6 @@ const ACTIONS = {
   'csv-mat': () => exportCSV('mat'), 'csv-cad': () => exportCSV('cad'),
   'csv-rn': () => exportCSV('rn'), 'csv-prom': () => exportCSV('prom'), 'csv-pend': () => exportCSV('pend'), 'csv-planos': () => exportCSV('planos'),
   export: () => exportBackup(false),
-  'export-fotos': () => exportBackup(true),
   import: () => $('#importfile').click(),
   close: closeDialog,
 };
