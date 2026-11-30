@@ -426,3 +426,10 @@ main > .card, main > .grid2, main > section { margin-bottom: 12px; }
 button.wklabel { display: flex; flex-direction: column; align-items: center; border: 0; background: transparent; min-height: 0; padding: 2px 8px; }
 button.wklabel small { text-transform: none; }
 .day .hint { padding: 4px 0; }
+
+/* ===== v19: pendência detalhada, visita VDE ===== */
+.stack { display: grid; gap: 10px; }
+.stack[hidden] { display: none; }
+.txt.tap { cursor: pointer; border-radius: 6px; }
+.txt.tap:hover b { text-decoration: underline; }
+.vde { display: inline-block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--rn); }

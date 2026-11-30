@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '18';
+const APP_VERSION = '19';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -447,9 +447,10 @@ function pendBlock(cod, visita) {
 }
 
 function pendItem(p, comPdv) {
+  const nf = (p.fotos?.length || 0) + (p.fotosRes?.length || 0);
   return `<div class="check ${p.resolvida ? 'done' : ''}">
     <input type="checkbox" data-pend="${p.id}" ${p.resolvida ? 'checked' : ''} aria-label="Resolvida">
-    <span class="txt"><b>${esc(p.descricao)}</b><small>${comPdv === true ? (p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : 'Geral · ') : ''}aberta ${fmtBR(p.criada)}${p.colabId ? ' · ' + esc(colabNome(p.colabId)) : ''}${p.resolvida ? ` · resolvida ${fmtBR(p.resolvidaEm)}` : ''}</small></span>
+    <span class="txt tap" data-act="pend-abrir" data-id="${p.id}" role="button" tabindex="0"><b>${esc(p.descricao)}</b><small>${comPdv === true ? (p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)} · ${esc(p.codigo)}</a> · ` : 'Geral · ') : ''}aberta ${fmtBR(p.criada)}${p.colabId ? ' · ' + esc(colabNome(p.colabId)) : ''}${p.resolvida ? ` · resolvida ${fmtBR(p.resolvidaEm)}${p.solucao ? ' — ' + esc(p.solucao) : ''}` : ''}${nf ? ` · 📷${nf}` : ''}</small></span>
     <button type="button" class="icon sm danger" data-act="pend-del" data-id="${p.id}" aria-label="Excluir pendência">×</button>
   </div>`;
 }
@@ -459,10 +460,28 @@ const npsMedia = (v) => { const xs = Object.values(v?.nps || {}).filter((n) => n
 const npsClass = (m) => (m == null ? '' : m >= 4 ? 'good' : m >= 3 ? 'mid' : 'bad');
 const pdvInfo = (cod) => S.pdvInfo.find((x) => x.id === normCod(cod));
 
+/* dia de visita do VDE (RN) e próxima visita, da base de clientes */
+/* próxima visita do VDE: a data da base, ou (se já passou) a próxima pelos dias da semana do VDE */
+function proxVdeISO(cod) {
+  const c = cod ? cliente(cod) : null; if (!c) return '9999';
+  const m = (c.proxVisita || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  const base = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+  if (base && base >= today()) return base;
+  const dias = (c.diaVisita || '').split('/').map((d) => DIA_VDE.indexOf(d.trim())).filter((n) => n > 0);
+  for (let i = 0; i < 14 && dias.length; i++) { const d = addDays(today(), i); if (dias.includes(dow(d))) return d; }
+  return base || '9999';
+}
+function vdeTxt(cod) {
+  const c = cod ? cliente(cod) : null;
+  if (!c || !c.diaVisita) return '';
+  const dias = c.diaVisita.split('/').filter(Boolean).join('/'), prox = proxVdeISO(cod);
+  return `🚚 VDE ${dias}${prox !== '9999' ? ' · próx. ' + (prox === today() ? 'hoje' : fmtBR(prox)) : ''}`;
+}
 function matItem(m, comPdv) {
+  const vde = comPdv === true && m.codigo && !m.entregue ? vdeTxt(m.codigo) : '';
   return `<div class="check ${m.entregue ? 'done' : ''}">
     <input type="checkbox" data-mat="${m.id}" ${m.entregue ? 'checked' : ''} aria-label="Entregue">
-    <span class="txt"><b>${esc(m.qtd > 1 ? `${m.qtd}× ` : '')}${esc(m.item)}</b><small>${comPdv === true ? (m.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(m.codigo)}">${esc(m.nomePdv || m.codigo)}</a> · ` : 'Geral · ') : ''}${m.entregue ? `entregue ${fmtBR(m.entregueEm)}` : `pendente desde ${fmtBR(m.data)}`}${m.obs ? ' · ' + esc(m.obs) : ''}</small></span>
+    <span class="txt"><b>${esc(m.qtd > 1 ? `${m.qtd}× ` : '')}${esc(m.item)}</b><small>${comPdv === true ? (m.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(m.codigo)}">${esc(m.nomePdv || m.codigo)} · ${esc(m.codigo)}</a> · ` : 'Geral · ') : ''}${m.entregue ? `entregue ${fmtBR(m.entregueEm)}` : `pendente desde ${fmtBR(m.data)}`}${m.obs ? ' · ' + esc(m.obs) : ''}</small>${vde ? `<small class="vde">${esc(vde)}</small>` : ''}</span>
     <button type="button" class="icon sm danger" data-act="mat-del" data-id="${m.id}" aria-label="Excluir">×</button>
   </div>`;
 }
@@ -679,12 +698,11 @@ async function addFotos(files, v) {
   renderThumbs($('#v-fotos'), v, true);
   toast(`${files.length} foto(s) salva(s)`);
 }
-let thumbURLs = [];
 async function renderThumbs(el, v, canDel) {
   if (!el) return;
-  thumbURLs.forEach((u) => URL.revokeObjectURL(u)); thumbURLs = [];
+  (el._urls || []).forEach((u) => URL.revokeObjectURL(u)); el._urls = []; // cada área cuida das suas imagens
   const fotos = (await Promise.all((v.fotos || []).map(async (id) => (await dbGet('fotos', id)) || fotoDaNuvem(id)))).filter(Boolean);
-  el.innerHTML = fotos.map((f) => { const u = URL.createObjectURL(f.blob); thumbURLs.push(u); return `<div class="thumb"><img src="${u}" alt="Foto" data-view="${u}">${canDel ? `<button type="button" data-act="foto-del" data-id="${f.id}" aria-label="Excluir foto">×</button>` : ''}</div>`; }).join('');
+  el.innerHTML = fotos.map((f) => { const u = URL.createObjectURL(f.blob); el._urls.push(u); return `<div class="thumb"><img src="${u}" alt="Foto" data-view="${u}">${canDel ? `<button type="button" data-act="foto-del" data-id="${f.id}" aria-label="Excluir foto">×</button>` : ''}</div>`; }).join('');
 }
 
 /* ----- localização ----- */
@@ -898,8 +916,8 @@ function viewPendencias() {
   const q = norm(ui.pendBusca);
   if (ui.pendTab === 'mat') {
     const list = S.materiais.filter((m) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!m.entregue) && (!q || norm(`${m.item} ${m.nomePdv} ${m.codigo}`).includes(q)))
-      .sort((a, b) => a.entregue - b.entregue || (b.data || '').localeCompare(a.data || ''));
-    return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="mat-novo">+ Novo material / brinde</button><span class="hint">"Abertas" = pendentes de envio. Marque a caixa quando entregar; × exclui.</span></div>`
+      .sort((a, b) => a.entregue - b.entregue || (!a.entregue ? proxVdeISO(a.codigo).localeCompare(proxVdeISO(b.codigo)) : 0) || (b.data || '').localeCompare(a.data || ''));
+    return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="mat-novo">+ Novo material / brinde</button><span class="hint">A enviar, na ordem da próxima visita do VDE (🚚), para mandar junto com o RN. Marque quando entregar; × exclui.</span></div>`
       + (list.length ? `<div class="checks card">${list.map((m) => matItem(m, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
   }
   if (ui.pendTab === 'planos') {
@@ -915,13 +933,95 @@ function viewPendencias() {
     + (list.length ? `<div class="checks card">${list.map((p) => pendItem(p, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
 }
 
+/* fotos ligadas a qualquer registro (pendência etc.); devolve os ids */
+async function salvarFotos(files, dono) {
+  const ids = [];
+  for (const f of files) {
+    const blob = await compress(f), id = uid();
+    await dbPut('fotos', { id, visitaId: dono.id, codigo: dono.codigo || '', data: today(), blob, criado: new Date().toISOString() });
+    ids.push(id);
+  }
+  if (typeof agendarSync === 'function') agendarSync();
+  return ids;
+}
+
+function openPend(id, resolver) {
+  const p = S.pendencias.find((x) => x.id === id);
+  if (!p) return;
+  p.fotos = p.fotos || []; p.fotosRes = p.fotosRes || [];
+  const c = p.codigo ? cliente(p.codigo) : null;
+  const res = p.resolvida || resolver;
+  let enviando = Promise.resolve();
+  openDialog(`<h2>${resolver ? 'Resolver pendência' : 'Pendência'}</h2>
+    <div class="vhead"><b>${p.codigo ? `${esc(p.nomePdv || nomeCli(c) || p.codigo)} · ${esc(p.codigo)}` : 'Geral (sem PDV)'}</b>
+      <small>aberta ${fmtBR(p.criada)}${p.colabId ? ' · ' + esc(colabNome(p.colabId)) : ''}${c ? ' · ' + esc(c.bairro) + ' · ' + esc(c.cidade) : ''}</small></div>
+    <label>Pendência<textarea name="desc" rows="3">${esc(p.descricao)}</textarea></label>
+    <fieldset class="ckset"><legend>Fotos da pendência (opcional)</legend>
+      <div id="pf-ab" class="thumbs"></div>
+      <label class="filebtn"><input type="file" accept="image/*" multiple name="fotosAb"><span>📷 Adicionar foto</span></label></fieldset>
+    <fieldset class="ckset"><legend>Resolução</legend>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="resolvida" ${res ? 'checked' : ''}> Resolvida</label>
+      <div id="pf-res" class="stack" ${res ? '' : 'hidden'}>
+        <label>Resolvida em<input type="date" name="resolvidaEm" value="${esc(p.resolvidaEm || today())}"></label>
+        <label>Como foi resolvida (opcional)<textarea name="solucao" rows="2" placeholder="Ex.: material entregue, cadastro ajustado…">${esc(p.solucao)}</textarea></label>
+        <div id="pf-rs" class="thumbs"></div>
+        <label class="filebtn"><input type="file" accept="image/*" multiple name="fotosRes"><span>📷 Foto da resolução (opcional)</span></label>
+      </div></fieldset>
+    <div class="err" id="f-err"></div>
+    <div class="dlg-actions"><button type="button" class="danger" data-act="pend-del-dlg">Excluir</button><span class="sp"></span>
+      <button type="button" class="ghost" data-act="close">Cancelar</button><button class="primary">${resolver ? 'Confirmar resolução' : 'Salvar'}</button></div>`, {
+    onOpen(f) {
+      renderThumbs($('#pf-ab', f), { fotos: p.fotos }, true);
+      renderThumbs($('#pf-rs', f), { fotos: p.fotosRes }, true);
+    },
+    async onChange(f, e) {
+      const n = e.target.name;
+      if (n === 'resolvida') $('#pf-res', f).hidden = !e.target.checked;
+      if (n === 'fotosAb' || n === 'fotosRes') {
+        let fim; enviando = new Promise((r) => { fim = r; });
+        toast('Processando foto…');
+        const ids = await salvarFotos(e.target.files, p); e.target.value = '';
+        if (n === 'fotosAb') p.fotos.push(...ids); else p.fotosRes.push(...ids);
+        await save('pendencias', p);
+        renderThumbs($('#pf-ab'), { fotos: p.fotos }, true); renderThumbs($('#pf-rs'), { fotos: p.fotosRes }, true);
+        toast('Foto salva'); fim();
+      }
+    },
+    actions: {
+      'foto-del': async (b) => {
+        if (!confirm('Excluir esta foto?')) return;
+        await dbDel('fotos', b.dataset.id);
+        p.fotos = p.fotos.filter((x) => x !== b.dataset.id); p.fotosRes = p.fotosRes.filter((x) => x !== b.dataset.id);
+        await save('pendencias', p);
+        renderThumbs($('#pf-ab'), { fotos: p.fotos }, true); renderThumbs($('#pf-rs'), { fotos: p.fotosRes }, true);
+      },
+      'pend-del-dlg': async () => {
+        if (!confirm(`Excluir a pendência "${p.descricao.slice(0, 80)}"?`)) return;
+        for (const fid of [...p.fotos, ...p.fotosRes]) await dbDel('fotos', fid);
+        await remove('pendencias', p.id); closeDialog(); render(); toast('Pendência excluída');
+      },
+    },
+    async onSubmit(f) {
+      await enviando; // se uma foto ainda está sendo processada, espera
+      const fd = new FormData(f), desc = (fd.get('desc') || '').trim();
+      if (!desc) { $('#f-err', f).textContent = 'Descreva a pendência.'; return false; }
+      p.descricao = desc;
+      p.resolvida = fd.get('resolvida') === 'on';
+      p.resolvidaEm = p.resolvida ? (fd.get('resolvidaEm') || today()) : null;
+      p.solucao = p.resolvida ? (fd.get('solucao') || '').trim() : '';
+      await save('pendencias', p);
+      toast(p.resolvida ? 'Pendência resolvida ✓' : 'Pendência salva');
+    },
+  });
+}
+
 function openNovoMat(codPre) {
   let sel = codPre ? normCod(codPre) : null;
   const pdvTxt = () => {
     if (sel === '') return '<b>Geral</b> (sem PDV)';
     if (!sel) return '<span class="hint">Nenhum PDV escolhido</span>';
     const c = cliente(sel);
-    return `<b>${esc(nomeCli(c) || S.materiais.find((x) => x.codigo === sel)?.nomePdv || sel)}</b> <small class="muted">${esc(sel)}${c ? ' · ' + esc(c.bairro) + ' · ' + esc(c.cidade) : ''}</small>`;
+    return `<b>${esc(nomeCli(c) || S.materiais.find((x) => x.codigo === sel)?.nomePdv || sel)}</b> <small class="muted">${esc(sel)}${c ? ' · ' + esc(c.bairro) + ' · ' + esc(c.cidade) : ''}</small>${vdeTxt(sel) ? `<div class="vde">${esc(vdeTxt(sel))}</div>` : ''}`;
   };
   const lista = (q) => (q.trim() ? buscaClientes(q, 25) : []).map((c) => `<button type="button" class="item" data-act="nm-pick" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)}</small></span></button>`).join('')
     || (q.trim() ? '<p class="hint">Nada na base.</p>' : '');
@@ -983,6 +1083,7 @@ function openNovaPend(codPre) {
       <button type="button" class="sm ghost" data-act="np-geral" style="justify-self:start">Sem PDV (pendência geral)</button>
     </fieldset>
     <label>Pendência<textarea name="desc" rows="3" placeholder="O que precisa ser resolvido…" ${codPre ? 'autofocus' : ''}></textarea></label>
+    <label class="filebtn"><input type="file" accept="image/*" multiple name="fotosNova"><span>📷 Foto (opcional)</span></label><small class="hint" id="np-nf"></small>
     <div class="row2"><label>Data<input type="date" name="data" value="${today()}"></label>
       <label>Colaborador (opcional)<select name="colabId">${options([...colabs('RN'), ...colabs('PROM')].map((c) => ({ v: c.id, t: c.nome })), '', '—')}</select></label></div>
     <div class="err" id="f-err"></div>
@@ -992,6 +1093,7 @@ function openNovaPend(codPre) {
       l.hidden = true;
       q.addEventListener('input', () => { l.innerHTML = lista(q.value); l.hidden = !l.innerHTML; });
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#np-list [data-act="np-pick"]')?.click(); } }); // Enter escolhe o 1º PDV
+      f.querySelector('[name="fotosNova"]').addEventListener('change', (e) => { $('#np-nf').textContent = e.target.files.length ? `${e.target.files.length} foto(s) selecionada(s)` : ''; });
     },
     actions: {
       'np-pick': (b) => { sel = b.dataset.cod; $('#np-sel').innerHTML = pdvTxt(); $('#np-list').hidden = true; $('#np-q').value = ''; dform.querySelector('[name="desc"]').focus(); },
@@ -1002,8 +1104,11 @@ function openNovaPend(codPre) {
       if (sel == null) { err.textContent = 'Escolha o PDV (ou "Sem PDV").'; return false; }
       if (!desc) { err.textContent = 'Descreva a pendência.'; return false; }
       const c = sel ? cliente(sel) : null;
-      await save('pendencias', { id: uid(), codigo: sel || '', nomePdv: sel ? (nomeCli(c) || S.pendencias.find((x) => x.codigo === sel)?.nomePdv || sel) : '', descricao: desc,
-        criada: fd.get('data') || today(), visitaId: '', agendaId: '', colabId: fd.get('colabId') || '', tipo: '', resolvida: false, resolvidaEm: null });
+      const np = { id: uid(), codigo: sel || '', nomePdv: sel ? (nomeCli(c) || S.pendencias.find((x) => x.codigo === sel)?.nomePdv || sel) : '', descricao: desc,
+        criada: fd.get('data') || today(), visitaId: '', agendaId: '', colabId: fd.get('colabId') || '', tipo: '', resolvida: false, resolvidaEm: null, fotos: [], fotosRes: [] };
+      const files = f.querySelector('[name="fotosNova"]').files;
+      if (files.length) np.fotos = await salvarFotos(files, np);
+      await save('pendencias', np);
       toast('Pendência adicionada');
     },
   });
@@ -1379,12 +1484,12 @@ async function exportCSV(kind) {
     }
     name = `visitas-${isP ? 'promotores' : 'rn'}_${de}_${ate}.csv`;
   } else if (kind === 'pend') {
-    rows = [['Aberta em', 'Cód. PDV', 'Nome do PDV', 'Pendência', 'Colaborador', 'Situação', 'Resolvida em']];
-    for (const p of S.pendencias.filter((p) => inP(p.criada) || (!p.resolvida))) rows.push([brDate(p.criada), p.codigo, p.nomePdv, p.descricao, p.colabId ? colabNome(p.colabId) : '', p.resolvida ? 'Resolvida' : 'Aberta', brDate(p.resolvidaEm)]);
+    rows = [['Aberta em', 'Cód. PDV', 'Nome do PDV', 'Pendência', 'Colaborador', 'Situação', 'Resolvida em', 'Como foi resolvida', 'Fotos']];
+    for (const p of S.pendencias.filter((p) => inP(p.criada) || (!p.resolvida))) rows.push([brDate(p.criada), p.codigo, p.nomePdv, p.descricao, p.colabId ? colabNome(p.colabId) : '', p.resolvida ? 'Resolvida' : 'Aberta', brDate(p.resolvidaEm), p.solucao || '', (p.fotos?.length || 0) + (p.fotosRes?.length || 0)]);
     name = `pendencias_${today()}.csv`;
   } else if (kind === 'mat') {
-    rows = [['Data', 'Cód. PDV', 'Nome do PDV', 'Material / brinde', 'Qtd', 'Situação', 'Entregue em', 'Colaborador']];
-    for (const m of S.materiais.filter((m) => inP(m.data) || !m.entregue)) rows.push([brDate(m.data), m.codigo, m.nomePdv, m.item, m.qtd, m.entregue ? 'Entregue' : 'A enviar', brDate(m.entregueEm), m.colabId ? colabNome(m.colabId) : '']);
+    rows = [['Data', 'Cód. PDV', 'Nome do PDV', 'Material / brinde', 'Qtd', 'Situação', 'Entregue em', 'Colaborador', 'Dia de visita VDE', 'Próx. visita VDE', 'Setor VDE']];
+    for (const m of S.materiais.filter((m) => inP(m.data) || !m.entregue)) { const c = cliente(m.codigo); rows.push([brDate(m.data), m.codigo, m.nomePdv, m.item, m.qtd, m.entregue ? 'Entregue' : 'A enviar', brDate(m.entregueEm), m.colabId ? colabNome(m.colabId) : '', (c?.diaVisita || '').split('/').filter(Boolean).join('/'), c?.proxVisita || '', c?.setor || '']); }
     name = `materiais_${today()}.csv`;
   } else if (kind === 'cad') {
     rows = [['Data do ajuste', 'Cód. PDV', 'Nome do PDV', 'Telefone', 'Melhor horário de entrega', 'Observação', 'Latitude', 'Longitude', 'Situação']];
@@ -2133,6 +2238,7 @@ const ACTIONS = {
     if (dlg.open) dlgHandlers.refresh?.(); else render();
   },
   'pend-nova': () => openNovaPend(),
+  'pend-abrir': (b) => openPend(b.dataset.id),
   'mat-novo': () => openNovoMat(),
   'pend-tab': (b) => { ui.pendTab = b.dataset.tab; saveUI(); if (route().name !== 'pendencias') location.hash = '#/pendencias'; else render(); },
   'pend-filtro': (b) => { ui.pendFiltro = b.dataset.f; saveUI(); render(); },
@@ -2207,7 +2313,8 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
   if (t.dataset.pend) {
     const p = S.pendencias.find((x) => x.id === t.dataset.pend);
-    p.resolvida = t.checked; p.resolvidaEm = t.checked ? today() : null; await save('pendencias', p);
+    if (t.checked && !dlg.open) { t.checked = false; openPend(p.id, true); return; }
+    p.resolvida = t.checked; p.resolvidaEm = t.checked ? today() : null; if (!t.checked) p.solucao = ''; await save('pendencias', p);
     toast(t.checked ? 'Pendência resolvida ✓' : 'Pendência reaberta');
     if (dlg.open) dlgHandlers.refresh?.(); else render();
     return;
