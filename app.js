@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '25';
+const APP_VERSION = '26';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2486,7 +2486,26 @@ function viewProspect() {
   const linhasRN = Object.values(grp).map((x) => ({ nm: x.nm, unicos: x.keys.size, visitas: x.visitas, resp: x.resp.size, cad: x.cad.size, comp: x.comp.size, semresp: x.semresp }))
     .sort((a, b) => a.nm.startsWith('Setor') - b.nm.startsWith('Setor') || b.unicos - a.unicos);
 
-  return `<section class="card kpi12">
+  // ---- cadastrados: acompanhar até o pedido entregue ----
+  const cads = U.filter((u) => u.cad || u.validar).map((u) => {
+    const vc = u.visitas.find((v) => v.cadEf) || u.visitas.find((v) => norm(v.cadastrado) === 'sim') || u.visitas[0];
+    const n = S.notas.find((x) => x.id === `prc|${u.key}`) || {};
+    const pedidoBI = u.comp;
+    return { u, vc, n, visita: !!n.visita, pedido: pedidoBI || !!n.pedido, pedidoBI };
+  }).sort((a, b) => (a.pedido - b.pedido) || (a.visita - b.visita) || a.u.nome.localeCompare(b.u.nome));
+  const cadCard = cads.length ? `<section class="card cadpros">
+      <header><h3>✅ Prospects cadastrados</h3><small class="muted" style="margin-left:auto">${cads.filter((c) => c.pedido).length} de ${cads.length} com pedido entregue</small></header>
+      ${cads.map(({ u, vc, n, visita, pedido, pedidoBI }) => `<div class="cadp ${pedido ? 'ok' : ''}">
+        <div class="cadp-t"><b>${esc(u.nome)}</b>
+          <small>${esc(rnProsp(vc))} · ${u.cad ? `cadastro efetivo${vc.unbpdv ? ' ' + esc(vc.unbpdv) : ''}${vc.dataInc ? ' em ' + fmtBR(vc.dataInc) : ''}` : '<b class="warnc">RN disse que cadastrou · validar documento</b>'}${vc.tel ? ` · 📞 <a href="tel:${esc(vc.tel.replace(/\D/g, ''))}">${esc(vc.tel)}</a>` : ''}</small></div>
+        <div class="pacoes">
+          <label><input type="checkbox" data-prc="${esc(u.key)}" data-campo="visita" ${visita ? 'checked' : ''}><span>Visita${n.visitaEm ? ' ' + fmtBR(n.visitaEm) : ''}</span></label>
+          <label><input type="checkbox" data-prc="${esc(u.key)}" data-campo="pedido" ${pedido ? 'checked' : ''} ${pedidoBI ? 'disabled' : ''}><span>Pedido entregue${pedidoBI ? ' (BI)' : n.pedidoEm ? ' ' + fmtBR(n.pedidoEm) : ''}</span></label>
+        </div></div>`).join('')}
+      <span class="hint">Só conta no KPI com cadastro efetivo e 1ª compra entregue no trimestre. "Pedido entregue" marca sozinho quando o BI trouxer o comprador.</span>
+    </section>` : '';
+
+  return `${cadCard}<section class="card kpi12">
       <header><h3>🎯 KPI 12 · Conversão Prospect</h3>
         <span class="tri-nav"><button class="icon sm" data-act="prosp-tri" data-d="-3" aria-label="Trimestre anterior">‹</button><b>${T.nome}</b><button class="icon sm" data-act="prosp-tri" data-d="3" aria-label="Próximo trimestre">›</button></span></header>
       <div class="k12">
@@ -2789,6 +2808,11 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'importfile' && t.files[0]) { importBackup(t.files[0]); t.value = ''; return; }
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
   if (t.id === 'prospfile' && t.files[0]) { importProspects(t.files[0]); t.value = ''; return; }
+  if (t.dataset.prc) {
+    const id = `prc|${t.dataset.prc}`, n = S.notas.find((x) => x.id === id) || { id };
+    n[t.dataset.campo] = t.checked; n[t.dataset.campo + 'Em'] = t.checked ? today() : null; await save('notas', n);
+    toast(t.checked ? 'Marcado ✓' : 'Desmarcado'); render(); return;
+  }
   if (t.dataset.pr) {
     const id = `pr|${t.dataset.pr}`, n = S.notas.find((x) => x.id === id) || { id };
     n[t.dataset.campo] = t.checked; n.em = new Date().toISOString(); await save('notas', n);

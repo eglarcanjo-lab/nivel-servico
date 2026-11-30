@@ -527,3 +527,13 @@ button.wklabel small { text-transform: none; }
 details.card > summary { cursor: pointer; }
 .prosp.validar { --c: var(--warn); }
 .pst.validar { background: var(--warn-soft); color: var(--warn); }
+
+/* ===== v26: prospects cadastrados ===== */
+.cadpros { border-color: var(--ok); }
+.cadp { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.cadp:last-of-type { border-bottom: 0; }
+.cadp-t { display: grid; }
+.cadp-t small { color: var(--muted); font-size: 12.5px; }
+.cadp-t small a { color: var(--accent); }
+.cadp.ok .cadp-t b { color: var(--ok); }
+.pacoes input:disabled + span { opacity: .85; cursor: default; }
