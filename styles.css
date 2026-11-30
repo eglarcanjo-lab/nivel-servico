@@ -463,3 +463,13 @@ button.wklabel small { text-transform: none; }
 .prod-kpis:has(> div:nth-child(4)) { grid-template-columns: repeat(2, 1fr); }
 @media (min-width: 700px) { .prod-kpis:has(> div:nth-child(4)) { grid-template-columns: repeat(4, 1fr); } }
 .prod-hoje.late { color: var(--danger); font-weight: 600; }
+
+/* ===== v24: aba Clientes ===== */
+.cob tr.tap { cursor: pointer; }
+.cob tr.tap:hover td { background: var(--surface-2); }
+.cob tr.sel td { background: var(--accent-soft); }
+.cob tr.tot td { font-weight: 700; border-top: 2px solid var(--border); }
+@media (max-width: 899px) { .nav a { padding: 8px 0; } .nav a .ico { font-size: 18px; } .nav a span:last-child { font-size: 10px; } }
+.cob.cli td:first-child { white-space: normal; }
+.cob.cli th, .cob.cli td { padding: 8px 6px; }
+.cob.cli th { white-space: normal; font-size: 11px; letter-spacing: 0; line-height: 1.2; vertical-align: bottom; }
