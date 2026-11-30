@@ -443,7 +443,8 @@ function openVisita(id) {
   const c = cliente(v.codigo);
   const tipos = cfg().tiposCT;
   const html = `<div class="vhead"><h2>${esc(v.nome)}</h2>
-      <small>${esc(v.codigo)}${c ? ` · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(c.categoria)}` : ''} · ${esc(v.hora)}</small></div>
+      <small>${esc(v.codigo)}${c ? ` · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(c.categoria)}` : ''} · ${esc(v.hora)}</small>
+      ${/^SEM-/i.test(v.codigo) ? `<div class="banner" style="margin:6px 0 0">Registrado sem código.<button type="button" class="sm" data-act="relink">Informar código</button></div>` : ''}</div>
     <div id="v-geo">${geoBlock(v.codigo)}</div>
     <fieldset class="ckset"><legend>Execução <b id="v-pct" class="pct"></b></legend>
       <div class="ck-tools"><button type="button" class="sm" data-act="all-sim">Tudo Sim</button></div>
@@ -498,6 +499,11 @@ function openVisita(id) {
     actions: {
       'all-sim': async () => { dform.querySelectorAll('.ckset .seg3 input[value="Sim"]').forEach((r) => { if (/^it\d+$/.test(r.name)) r.checked = true; }); await saveV(); },
       'pend-add': addPend,
+      relink: async () => {
+        const novo = prompt(`Código do PDV "${v.nome}":`, '');
+        if (novo == null) return;
+        if (await relinkCodigo(v.codigo, novo)) openVisita(v.id);
+      },
       'foto-del': async (b) => {
         if (!confirm('Excluir esta foto?')) return;
         await dbDel('fotos', b.dataset.id); v.fotos = v.fotos.filter((x) => x !== b.dataset.id); await save('visitas', v);
@@ -575,7 +581,8 @@ function openPdvDetail(cod) {
     ['Última compra', c.ultimaCompra], ['Fat. mês', c.fatMes], ['Média 3 meses', c.media3m], ['Comodato', c.comodato],
     ['Limite disponível', c.limiteDisp], ['Títulos pendentes', c.titulosPend],
   ].filter(([, x]) => x && String(x).trim()) : [['Código', cod], ['Base', 'PDV fora da base de clientes ativos']];
-  openDialog(`<div class="vhead"><h2>${esc(nome)}</h2></div>
+  const semCod = /^SEM-/i.test(cod);
+  openDialog(`<div class="vhead"><h2>${esc(nome)}</h2>${semCod ? `<div class="banner" style="margin:6px 0 0">Registrado sem código.<button type="button" class="sm" data-act="relink">Informar código</button></div>` : ''}</div>
     <div id="v-geo">${geoBlock(cod)}</div>
     <div class="kv">${kv.map(([k, x]) => `<span class="muted">${k}</span><span>${esc(x)}</span>`).join('')}</div>
     <fieldset class="ckset"><legend>Pendências</legend><div id="v-pend">${pendBlock(cod)}</div></fieldset>
@@ -586,6 +593,14 @@ function openPdvDetail(cod) {
     onSubmit() { return false; },
     refresh() { const p = $('#v-pend'); if (p) p.innerHTML = pendBlock(cod); const g = $('#v-geo'); if (g) g.innerHTML = geoBlock(cod); },
     onClose: render,
+    actions: {
+      relink: async () => {
+        const novo = prompt(`Código do PDV "${nome}":`, '');
+        if (novo == null) return;
+        const ok = await relinkCodigo(cod, novo);
+        if (ok) openPdvDetail(ok);
+      },
+    },
   });
 }
 
@@ -1063,7 +1078,7 @@ function viewCadastros() {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="primary" data-act="export">Exportar backup</button>
         <button data-act="export-fotos">Backup com fotos</button>
-        <button data-act="import">Importar backup</button>
+        <button data-act="import">Importar backup / lançamentos</button>
         <input type="file" id="importfile" accept="application/json,.json" hidden>
       </div>
     </section>
@@ -1162,10 +1177,54 @@ async function exportBackup(comFotos) {
   S.config.ultimoBackup = new Date().toISOString(); await saveConfig(); render(); toast('Backup exportado');
 }
 
+/* Lançamentos: soma registros aos dados atuais (não apaga nada).
+   Colaboradores vêm por nome; se não existir, usa um "RN 01"/"Promotor 01" ainda sem uso, ou cria. */
+async function importLancamentos(data) {
+  const usados = new Set([...S.agenda, ...S.visitas].map((x) => x.colabId).filter(Boolean));
+  const plano = [], map = {};
+  for (const c of data.colaboradores || []) {
+    let x = S.colaboradores.find((k) => k.tipo === c.tipo && norm(k.nome) === norm(c.nome));
+    let acao = x ? 'existente' : '';
+    if (!x) {
+      x = colabs(c.tipo, true).find((k) => /^(rn|promotor) \d+$/i.test(k.nome) && !usados.has(k.id) && !plano.some((p) => p.x === k));
+      if (x) acao = `renomeia "${x.nome}"`;
+    }
+    if (!x) { x = { id: uid(), tipo: c.tipo, ativo: true, ordem: Math.max(0, ...S.colaboradores.map((k) => k.ordem ?? 0)) + 1 }; acao = 'novo'; }
+    plano.push({ c, x, acao });
+  }
+  const n = (k) => (data[k] || []).length;
+  const resumo = plano.map((p) => `• ${p.c.nome} (${p.c.tipo === 'RN' ? 'RN' : 'Promotor'}${p.c.setor ? ' setor ' + p.c.setor : ''}) — ${p.acao}`).join('\n');
+  if (!confirm(`${data.descricao || 'Lançamentos'}\n\nSerão SOMADOS aos dados atuais (nada é apagado):\n${n('agenda')} compromissos, ${n('visitas')} visitas, ${n('pendencias')} pendências, ${n('planos')} planos de ação.\n\nColaboradores:\n${resumo}\n\nContinuar?`)) return;
+  for (const p of plano) {
+    p.x.nome = p.c.nome;
+    if (p.c.setor && !p.x.setor) p.x.setor = p.c.setor;
+    await save('colaboradores', p.x); map[norm(p.c.nome)] = p.x.id;
+  }
+  const fix = (o) => { const r = { ...o }; if ('colab' in r) { r.colabId = r.colab ? map[norm(r.colab)] || '' : ''; delete r.colab; } if (r.codigo != null) r.codigo = normCod(r.codigo); return r; };
+  for (const s of ['agenda', 'visitas', 'pendencias', 'planos']) for (const o of data[s] || []) await save(s, fix(o));
+  render(); toast('Lançamentos importados');
+}
+
+/* PDV registrado sem código (SEM-…): informar o código depois e levar tudo junto */
+async function relinkCodigo(antigo, novo) {
+  antigo = normCod(antigo); novo = normCod(novo);
+  if (!novo || novo === antigo) return null;
+  const c = cliente(novo);
+  if (!c && !confirm(`O código ${novo} não está na base de clientes ativos. Usar mesmo assim?`)) return null;
+  for (const v of S.visitas.filter((x) => x.codigo === antigo)) { v.codigo = novo; if (c) v.nome = nomeCli(c); await save('visitas', v); }
+  for (const p of S.pendencias.filter((x) => x.codigo === antigo)) { p.codigo = novo; if (c) p.nomePdv = nomeCli(c); await save('pendencias', p); }
+  for (const p of S.pdvs.filter((x) => normCod(x.codigo) === antigo)) { p.codigo = novo; await save('pdvs', p); }
+  const gi = S.pdvInfo.find((x) => x.id === antigo);
+  if (gi && !S.pdvInfo.some((x) => x.id === novo)) { await remove('pdvInfo', antigo); await save('pdvInfo', { ...gi, id: novo }); }
+  toast(`Código ${novo} vinculado`);
+  return novo;
+}
+
 async function importBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { alert('Arquivo inválido.'); return; }
   if (data.app !== 'nivel-servico') { alert('Este arquivo não é um backup do app Nível de Serviço.'); return; }
+  if (data.tipo === 'lancamentos') { await importLancamentos(data); return; }
   if (!confirm(`Substituir TODOS os dados deste aparelho pelo backup de ${new Date(data.exportado).toLocaleString('pt-BR')}?\n(${data.agenda?.length || 0} compromissos, ${data.visitas?.length || 0} visitas, ${data.clientes?.length || 0} clientes${data.fotos ? `, ${data.fotos.length} fotos` : ''})`)) return;
   for (const s of STORES) if (s !== 'fotos' || data.fotos) await dbClear(s);
   for (const s of MEM_STORES) { S[s] = data[s] || []; await dbPutMany(s, S[s]); }
