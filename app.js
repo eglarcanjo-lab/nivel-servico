@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -452,7 +452,8 @@ function pendBlock(cod, visita) {
 function pendItem(p, comPdv) {
   return `<div class="check ${p.resolvida ? 'done' : ''}">
     <input type="checkbox" data-pend="${p.id}" ${p.resolvida ? 'checked' : ''} aria-label="Resolvida">
-    <span class="txt"><b>${esc(p.descricao)}</b><small>${comPdv === true ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : ''}aberta ${fmtBR(p.criada)}${p.colabId ? ' · ' + esc(colabNome(p.colabId)) : ''}${p.resolvida ? ` · resolvida ${fmtBR(p.resolvidaEm)}` : ''}</small></span>
+    <span class="txt"><b>${esc(p.descricao)}</b><small>${comPdv === true ? (p.codigo ? `<a href="#" data-act="pdv-detail" data-cod="${esc(p.codigo)}">${esc(p.nomePdv || p.codigo)}</a> · ` : 'Geral · ') : ''}aberta ${fmtBR(p.criada)}${p.colabId ? ' · ' + esc(colabNome(p.colabId)) : ''}${p.resolvida ? ` · resolvida ${fmtBR(p.resolvidaEm)}` : ''}</small></span>
+    <button type="button" class="icon sm danger" data-act="pend-del" data-id="${p.id}" aria-label="Excluir pendência">×</button>
   </div>`;
 }
 
@@ -722,7 +723,8 @@ function openPdvDetail(cod) {
   openDialog(`<div class="vhead"><h2>${esc(nome)}</h2>${semCod ? `<div class="banner" style="margin:6px 0 0">Registrado sem código.<button type="button" class="sm" data-act="relink">Informar código</button></div>` : ''}</div>
     <div id="v-geo">${geoBlock(cod)}</div>
     <div class="kv">${kv.map(([k, x]) => `<span class="muted">${k}</span><span>${esc(x)}</span>`).join('')}</div>
-    <fieldset class="ckset"><legend>Pendências</legend><div id="v-pend">${pendBlock(cod)}</div></fieldset>
+    <fieldset class="ckset"><legend>Pendências</legend><div id="v-pend">${pendBlock(cod)}</div>
+      <button type="button" class="sm" data-act="pend-nova-pdv" style="justify-self:start">+ Nova pendência deste PDV</button></fieldset>
     <fieldset class="ckset"><legend>Visitas (${vs.length})</legend>
       ${vs.length ? `<div class="checks">${vs.slice(0, 15).map((v) => `<div class="check"><span class="txt"><b>${DIAS[dow(v.data)]} ${fmtBR(v.data)} · ${esc(TIPOS[v.tipo])}${v.colabId ? ' · ' + esc(colabNome(v.colabId)) : ''}</b><small>${v.fotos?.length ? `📷${v.fotos.length} · ` : ''}${esc(v.obs || '')}</small></span><span class="pct ${pctClass(execPct(v.itens), v.tipo)}">${pctTxt(execPct(v.itens))}</span></div>`).join('')}</div>` : '<span class="hint">Nenhuma visita registrada.</span>'}
     </fieldset>
@@ -731,6 +733,7 @@ function openPdvDetail(cod) {
     refresh() { const p = $('#v-pend'); if (p) p.innerHTML = pendBlock(cod); const g = $('#v-geo'); if (g) g.innerHTML = geoBlock(cod); },
     onClose: render,
     actions: {
+      'pend-nova-pdv': () => openNovaPend(cod),
       relink: async () => {
         const novo = prompt(`Código do PDV "${nome}":`, '');
         if (novo == null) return;
@@ -951,8 +954,55 @@ function viewPendencias() {
   }
   const list = S.pendencias.filter((p) => (ui.pendFiltro === 'todas' || (ui.pendFiltro === 'abertas') !== !!p.resolvida) && (!q || norm(`${p.descricao} ${p.nomePdv} ${p.codigo}`).includes(q)))
     .sort((a, b) => a.resolvida - b.resolvida || (b.criada || '').localeCompare(a.criada || ''));
-  return tabs + filtro + `<p class="hint">Pendências nascem durante as visitas. Marque a caixa quando resolver.</p>`
+  return tabs + filtro + `<div class="toolbar"><button class="primary" data-act="pend-nova">+ Nova pendência</button><span class="hint">Lance a qualquer momento, com ou sem PDV. Marque a caixa quando resolver; × exclui.</span></div>`
     + (list.length ? `<div class="checks card">${list.map((p) => pendItem(p, true)).join('')}</div>` : '<div class="empty">Nada por aqui.</div>');
+}
+
+function openNovaPend(codPre) {
+  let sel = codPre ? normCod(codPre) : null;
+  const pdvTxt = () => {
+    if (sel === '') return '<b>Geral</b> (sem PDV)';
+    if (!sel) return '<span class="hint">Nenhum PDV escolhido</span>';
+    const c = cliente(sel);
+    return `<b>${esc(nomeCli(c) || S.pendencias.find((x) => x.codigo === sel)?.nomePdv || sel)}</b> <small class="muted">${esc(sel)}${c ? ' · ' + esc(c.bairro) + ' · ' + esc(c.cidade) : ''}</small>`;
+  };
+  const lista = (q) => {
+    const r = q.trim() ? buscaClientes(q, 25) : [];
+    return r.map((c) => `<button type="button" class="item" data-act="np-pick" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b><small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)}</small></span><span class="icons">${pendAbertas(c.id).length ? '⚠️' + pendAbertas(c.id).length : ''}</span></button>`).join('')
+      || (q.trim() ? `<p class="hint">Nada na base.</p>` : '');
+  };
+  openDialog(`<h2>Nova pendência</h2>
+    <fieldset class="ckset"><legend>PDV</legend>
+      <div id="np-sel">${pdvTxt()}</div>
+      <input type="search" id="np-q" placeholder="Buscar PDV: código, nome, bairro…" autocomplete="off" ${codPre ? '' : 'autofocus'}>
+      <div id="np-list" class="list" style="max-height:240px;overflow:auto"></div>
+      <button type="button" class="sm ghost" data-act="np-geral" style="justify-self:start">Sem PDV (pendência geral)</button>
+    </fieldset>
+    <label>Pendência<textarea name="desc" rows="3" placeholder="O que precisa ser resolvido…" ${codPre ? 'autofocus' : ''}></textarea></label>
+    <div class="row2"><label>Data<input type="date" name="data" value="${today()}"></label>
+      <label>Colaborador (opcional)<select name="colabId">${options([...colabs('RN'), ...colabs('PROM')].map((c) => ({ v: c.id, t: c.nome })), '', '—')}</select></label></div>
+    <div class="err" id="f-err"></div>
+    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Cancelar</button><button class="primary">Salvar</button></div>`, {
+    onOpen(f) {
+      const q = $('#np-q', f), l = $('#np-list', f);
+      l.hidden = true;
+      q.addEventListener('input', () => { l.innerHTML = lista(q.value); l.hidden = !l.innerHTML; });
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#np-list [data-act="np-pick"]')?.click(); } }); // Enter escolhe o 1º PDV
+    },
+    actions: {
+      'np-pick': (b) => { sel = b.dataset.cod; $('#np-sel').innerHTML = pdvTxt(); $('#np-list').hidden = true; $('#np-q').value = ''; dform.querySelector('[name="desc"]').focus(); },
+      'np-geral': () => { sel = ''; $('#np-sel').innerHTML = pdvTxt(); $('#np-list').hidden = true; },
+    },
+    async onSubmit(f) {
+      const fd = new FormData(f), desc = (fd.get('desc') || '').trim(), err = $('#f-err', f);
+      if (sel == null) { err.textContent = 'Escolha o PDV (ou "Sem PDV").'; return false; }
+      if (!desc) { err.textContent = 'Descreva a pendência.'; return false; }
+      const c = sel ? cliente(sel) : null;
+      await save('pendencias', { id: uid(), codigo: sel || '', nomePdv: sel ? (nomeCli(c) || S.pendencias.find((x) => x.codigo === sel)?.nomePdv || sel) : '', descricao: desc,
+        criada: fd.get('data') || today(), visitaId: '', agendaId: '', colabId: fd.get('colabId') || '', tipo: '', resolvida: false, resolvidaEm: null });
+      toast('Pendência adicionada');
+    },
+  });
 }
 
 /* =========================================================================
@@ -2083,7 +2133,14 @@ const ACTIONS = {
   'sync-export-fotos': () => exportSync(true),
   'pdv-detail': (b) => openPdvDetail(b.dataset.cod),
   'plano-add': (b) => addPlano(b.dataset.agenda),
-  'plano-del': async (b) => { if (!confirm('Excluir este plano de ação?')) return; await remove('planos', b.dataset.id); render(); },
+  'plano-del': async (b) => { if (!confirm('Excluir este plano de ação?')) return; await remove('planos', b.dataset.id); if (dlg.open) dlgHandlers.refresh?.(); else render(); },
+  'pend-del': async (b) => {
+    const p = S.pendencias.find((x) => x.id === b.dataset.id);
+    if (!p || !confirm(`Excluir a pendência "${p.descricao.slice(0, 80)}"?`)) return;
+    await remove('pendencias', p.id); toast('Pendência excluída');
+    if (dlg.open) dlgHandlers.refresh?.(); else render();
+  },
+  'pend-nova': () => openNovaPend(),
   'pend-tab': (b) => { ui.pendTab = b.dataset.tab; saveUI(); if (route().name !== 'pendencias') location.hash = '#/pendencias'; else render(); },
   'pend-filtro': (b) => { ui.pendFiltro = b.dataset.f; saveUI(); render(); },
   'prom-tab': (b) => { ui.promTab = b.dataset.tab; saveUI(); if (route().name !== 'promotores') location.hash = '#/promotores'; else render(); },
