@@ -555,3 +555,8 @@ details.card > summary { cursor: pointer; }
 /* ===== v29: conectividade ===== */
 .kpi12 .chips button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .prosp.cx .pacoes button { min-height: 0; padding: 6px 10px; font-size: 12.5px; border-radius: 999px; }
+
+/* ===== v32: abas deslizam quando não cabem ===== */
+.tabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; white-space: nowrap; }

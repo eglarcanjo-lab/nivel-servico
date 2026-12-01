@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '31';
+const APP_VERSION = '32';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -117,6 +117,7 @@ const DEFAULT_CFG = {
   minProm: 1,     // promotor: dia conta com ao menos N PDVs
   metaProspect: 8, // KPI 12: meta de % conversão prospect no trimestre
   metaConect: 60,  // KPI 14: meta mensal de % coolers conectados
+  metaNCV: 70,     // KPI 3: meta mensal de % novos cadastros visitados
   conectDesde: '2025-09-01', // freezers em comodato a partir desta emissão têm conectividade
   npsDims: ['Visita do RN', 'Disponibilidade de Produtos', 'Qualidade na Entrega'],
   materiais: ['Porta-cervejas', 'Porta-guardanapos', 'Avental', 'Cervegela', 'Bandô', 'Cardápio', 'Cartazete', 'Menu', 'Faixa', 'Jogo de mesa', 'Ombrelone', 'Brinde'],
@@ -1497,6 +1498,8 @@ function viewCadastros() {
         <button class="primary" data-act="prosp-import">Importar</button><input type="file" id="prospfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Comodatos · KPI 14</b><small>CSV do relatório de comodatos · ${S.config.comodatos ? `${S.config.comodatos.lista.length} freezers · ${new Date(S.config.comodatos.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
         <button class="primary" data-act="comod-import">Importar</button><input type="file" id="comodfile" accept=".csv" hidden></div>
+      <div class="imp"><div><b>Novos cadastros · KPI 3</b><small>XLSX do Planificador do BI Novos Cadastros · ${S.config.planCad ? `${S.config.planCad.lista.length} PDVs · ${new Date(S.config.planCad.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
+        <button class="primary" data-act="nc-import">Importar</button><input type="file" id="ncfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Planificador de coolers · KPI 14</b><small>XLSX do BI de Instalação (Conectividade = Sim) · ${S.config.planCoolers ? `${S.config.planCoolers.lista.length} coolers · ${new Date(S.config.planCoolers.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
         <button class="primary" data-act="plan-import">Importar</button><input type="file" id="planfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Backup / lançamentos</b><small>Arquivo .json (backup do app ou resumo semanal que eu preparo)</small></div>
@@ -1523,6 +1526,7 @@ function viewCadastros() {
         <label>RN ROTA (setor 104+): rota válida com ao menos<input type="number" min="0" data-cfg="minRota" value="${esc(cfg().minRota)}"></label>
         <label>RN OFF (setores 101–103): rota válida com ao menos<input type="number" min="0" data-cfg="minOff" value="${esc(cfg().minOff)}"></label>
         <label>Meta KPI 12 · Conversão Prospect (%)<input type="number" min="0" step="0.5" data-cfg="metaProspect" value="${esc(cfg().metaProspect)}"></label>
+        <label>Meta KPI 3 · Novos Cadastros Visitados (% no mês)<input type="number" min="0" step="1" data-cfg="metaNCV" value="${esc(cfg().metaNCV)}"></label>
         <label>Meta KPI 14 · Coolers Conectados (% no mês)<input type="number" min="0" step="1" data-cfg="metaConect" value="${esc(cfg().metaConect)}"></label>
         <label>Coolers com conectividade: comodatos emitidos desde<input type="date" data-cfgtxt="conectDesde" value="${esc(cfg().conectDesde)}"></label>
       </div>
@@ -2069,7 +2073,7 @@ function textoRel() {
    ========================================================================= */
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
-const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde'];
+const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde', 'metaNCV'];
 const nv = () => (S.config.nuvem = S.config.nuvem || {});
 const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
 const isoN = (x) => (x ? new Date(x).toISOString() : '');
@@ -2158,6 +2162,13 @@ async function baixar() {
     for (const row of rows) {
       desde = row.servidor_em;
       const at = isoN(row.atualizado);
+      if (row.store === 'base' && row.id === 'planCad') {
+        if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.planCad?.em || '')) {
+          S.config.planCad = row.data; S.config.planCadEnviadoEm = row.data.em; total++;
+          toast(`Novos cadastros atualizados pela nuvem (${row.data.lista.length})`);
+        }
+        continue;
+      }
       if (row.store === 'base' && row.id === 'planCoolers') {
         if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.planCoolers?.em || '')) {
           S.config.planCoolers = row.data; S.config.planEnviadoEm = row.data.em; total++;
@@ -2234,6 +2245,13 @@ async function enviar() {
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // planificador de novos cadastros (KPI 3): uma linha só
+  const pcad = S.config.planCad;
+  if (pcad?.em && S.config.planCadEnviadoEm !== pcad.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'planCad', data: pcad, deleted: false, atualizado: isoN(pcad.em) }]) });
+    S.config.planCadEnviadoEm = pcad.em;
   }
   // planificador de coolers (KPI 14): uma linha só
   const pc = S.config.planCoolers;
@@ -2812,6 +2830,155 @@ async function exportConectCSV() {
 }
 
 /* =========================================================================
+   SPO — KPI 3 Novos Cadastros Visitados
+   OK = 1ª ou 2ª visita planejada efetiva até o 15º dia após o cadastro.
+   Base: Planificador do BI Novos Cadastros.
+   ========================================================================= */
+async function importPlanCad(file) {
+  let rows;
+  try {
+    if (/\.csv$/i.test(file.name)) {
+      const b = await file.arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+      const first = t.slice(0, t.indexOf('\n'));
+      rows = parseCSV(t, first.split(';').length >= first.split(',').length ? ';' : ',');
+    } else rows = await lerXlsx(file);
+  } catch (e) { alert(`Não consegui ler "${file.name}": ${e.message}`); return; }
+  const hi = rows.findIndex((r) => r.some((c) => norm(c) === 'primeira visita planejada'));
+  if (hi < 0) { alert('Arquivo não reconhecido: não achei "Primeira Visita Planejada". Use o Planificador do BI Novos Cadastros.'); return; }
+  const head = rows[hi].map((h) => norm(h)), at = (h) => head.indexOf(h);
+  const ix = { pdv: at('cod pdv'), status: at('status pdv'), rn: at('cod rn'), nome: at('nome fantasia'), tel: at('telefone'), freq: at('frequencia de visita'), per: at('periodicidade'),
+    cidade: at('cidade'), end: at('endereco'), compl: at('complemento'), doc: at('documento'), seg: at('segmentacao'), cad: at('data de cadastro'), dias: at('dias de vida'),
+    compra: at('data primeira compra'), pl1: at('primeira visita planejada'), ef1: at('primeira visita efetiva'), pl2: at('segunda visita planejada'), ef2: at('segunda visita efetiva'),
+    ok: at('novo cadastro visitado ok'), prox: at('data proxima visita'), origem: at('origem do cadastro'), bonif: at('bonificacao'), vis: at('total de visitas'), visEf: at('total de visitas efetivas') };
+  const g = (r, k) => (ix[k] >= 0 ? r[ix[k]] ?? '' : '');
+  const lista = [];
+  for (const r of rows.slice(hi + 1)) {
+    const pdv = normCod(String(g(r, 'pdv')).trim()), cad = dataPlanilha(g(r, 'cad'));
+    if (!pdv || !cad || !/^\d/.test(pdv)) continue;
+    const prox = dataPlanilha(g(r, 'prox'));
+    lista.push({ pdv, nome: String(g(r, 'nome')).trim(), status: String(g(r, 'status')).trim(), rn: String(g(r, 'rn')).trim(), tel: String(g(r, 'tel')).trim(),
+      freq: String(g(r, 'freq')).trim(), per: String(g(r, 'per')).trim(), cidade: String(g(r, 'cidade')).trim(), end: String(g(r, 'end')).trim(), compl: String(g(r, 'compl')).trim(),
+      doc: String(g(r, 'doc')).trim(), seg: String(g(r, 'seg')).trim(), cad, compra: dataPlanilha(g(r, 'compra')),
+      pl1: dataPlanilha(g(r, 'pl1')), ef1: dataPlanilha(g(r, 'ef1')), pl2: dataPlanilha(g(r, 'pl2')), ef2: dataPlanilha(g(r, 'ef2')),
+      okBI: Number(g(r, 'ok')) === 1, prox: prox && prox > '2025-06-01' ? prox : '', origem: String(g(r, 'origem')).trim(), bonif: String(g(r, 'bonif')).trim(),
+      vis: Number(g(r, 'vis')) || 0, visEf: Number(g(r, 'visEf')) || 0 });
+  }
+  if (!lista.length) { alert('Nenhum cadastro encontrado no arquivo.'); return; }
+  const filtroCompr = rows.slice(-3).some((r) => /compradores\s*[=é]\s*0|compradores é 0/i.test(String(r[0] || '')));
+  if (!confirm(`Planificador de novos cadastros: ${lista.length} PDV(s).\n${lista.filter((x) => x.okBI).length} com "Novo Cadastro Visitado OK".${filtroCompr ? '\n\n⚠️ O export veio com o filtro "compradores = 0" (só quem ainda não comprou). O KPI considera todos os cadastros do mês.' : ''}\n\nImportar? Substitui o planificador anterior; suas marcações continuam.`)) return;
+  S.config.planCad = { em: new Date().toISOString(), arquivo: file.name, lista, filtroCompr };
+  await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
+  render(); toast(`${lista.length} novos cadastros importados`);
+}
+
+const semSetor = (x) => !x.rn || x.rn === '0' || x.rn === '-1';
+const prazoNC = (x) => addDays(x.cad, 15); // 15º dia após o cadastro
+/* situação de cada novo cadastro pela regra do KPI */
+function stNC(x) {
+  const lim = prazoNC(x);
+  const ef = [x.ef1, x.ef2].filter(Boolean).sort()[0] || '';
+  if (x.okBI) return { k: 'ok', t: 'Visitado OK', m: `visita efetiva ${fmtBR(ef || x.ef1 || x.ef2)} (até o 15º dia)` };
+  // visita planejada futura (dentro ou fora do prazo)
+  const futuras = [!x.ef1 && x.pl1, !x.ef2 && x.pl2, x.prox].filter((d) => d && d >= today()).sort();
+  const proxPlan = futuras[0] || '';
+  if (lim >= today()) {
+    const falta = diasEntre(today(), lim);
+    if (semSetor(x)) return { k: 'setor', t: 'Sem setor de RN', m: `alocar setor e visitar até ${fmtBR(lim)}`, falta, proxPlan };
+    if (!proxPlan) return { k: 'semplan', t: 'Sem visita planejada', m: `planejar visita até ${fmtBR(lim)}`, falta, proxPlan };
+    if (proxPlan > lim) return { k: 'fora', t: 'Visita após o prazo', m: `planejada ${fmtBR(proxPlan)}, prazo ${fmtBR(lim)}`, falta, proxPlan };
+    return { k: 'janela', t: proxPlan === today() ? 'Visita hoje' : 'Visita planejada', m: `visita ${proxPlan === today() ? 'hoje' : fmtBR(proxPlan)} · prazo ${fmtBR(lim)}`, falta, proxPlan };
+  }
+  // prazo vencido e sem OK: motivo
+  if (semSetor(x)) return { k: 'nok', t: 'NOK', m: 'PDV sem setor de RN (sem visita planejada)' };
+  if (!x.pl1 && !x.pl2) return { k: 'nok', t: 'NOK', m: 'sem visita planejada' };
+  if ((x.pl1 || x.pl2) > lim && (!x.pl1 || x.pl1 > lim)) return { k: 'nok', t: 'NOK', m: `1ª visita planejada após o 15º dia (${fmtBR(x.pl1 || x.pl2)})` };
+  if (ef && ef > lim) return { k: 'nok', t: 'NOK', m: `visita efetiva após o 15º dia (${fmtBR(ef)})` };
+  return { k: 'nok', t: 'NOK', m: 'visita planejada não efetivada' };
+}
+
+function viewNCV() {
+  const P = S.config.planCad;
+  const input = '<input type="file" id="ncfile" accept=".xlsx,.csv" hidden>';
+  if (!P?.lista?.length) return `<section class="card"><header><h3>🆕 KPI 3 · Novos Cadastros Visitados</h3></header>
+      <span class="hint">Importe o <b>Planificador do BI Novos Cadastros</b> (Sales Lab → Novos Cadastros → aba Planificador), com Data de Cadastro, 1ª/2ª Visita Planejada/Efetiva e "Novo Cadastro Visitado OK".</span>
+      <button class="primary" data-act="nc-import" style="justify-self:start">Importar planificador (.xlsx)</button>${input}</section>`;
+  // até o dia 15 a safra do mês anterior ainda está aberta (o KPI fecha no dia 15 do mês seguinte)
+  const mesPadrao = Number(today().slice(8)) <= 15 ? addDays(today().slice(0, 8) + '01', -1).slice(0, 7) : today().slice(0, 7);
+  const L = P.lista, T = triDe(ui.ncTri || (ui.ncMes ? ui.ncMes + '-01' : mesPadrao + '-01')), M = mesesTri(T), meta = Number(cfg().metaNCV) || 70;
+  const mesAtual = M.find((m) => m.k === (ui.ncMes || mesPadrao)) || M.find((m) => m.k === today().slice(0, 7)) || M[M.length - 1];
+  const porMes = M.map((m) => { const x = L.filter((c) => c.cad.startsWith(m.k)); const ok = x.filter((c) => c.okBI).length; const proj = ok + x.filter((c) => stNC(c).k === 'janela').length; return { ...m, base: x.length, ok, proj }; });
+  const tb = porMes.reduce((n, m) => n + m.base, 0), tok = porMes.reduce((n, m) => n + m.ok, 0);
+  const pm = porMes.find((m) => m.k === mesAtual.k), real = pm.base ? pm.ok / pm.base : 0, faltam = Math.max(0, Math.ceil((meta / 100) * pm.base) - pm.ok);
+  const pct = (a, b) => (b ? (a / b * 100).toFixed(0) + '%' : '—');
+  const grupo = (x) => { if (semSetor(x)) return { key: 'semsetor', nome: 'Sem setor', setor: x.rn }; const rn = rnDoSetorNum(x.rn); return rn ? { key: rn.id, nome: rn.nome, setor: x.rn } : { key: 'set:' + x.rn, nome: `Setor ${x.rn}`, setor: x.rn }; };
+  // agir agora: na janela de 15 dias e ainda sem OK
+  const ordemK = { setor: 0, semplan: 1, fora: 2, janela: 3 };
+  const agir = L.filter((x) => !x.okBI && prazoNC(x) >= today()).map((x) => ({ x, s: stNC(x) }))
+    .sort((a, b) => a.s.falta - b.s.falta || ordemK[a.s.k] - ordemK[b.s.k]);
+  // lista do mês
+  const doMes = L.filter((x) => x.cad.startsWith(mesAtual.k));
+  const grp = {};
+  for (const x of doMes) { const gk = grupo(x), s = stNC(x), y = grp[gk.key] = grp[gk.key] || { ...gk, base: 0, ok: 0, jan: 0, nok: 0, sem: 0 }; y.base++; if (s.k === 'ok') y.ok++; else if (s.k === 'nok') y.nok++; else y.jan++; if (semSetor(x)) y.sem++; }
+  const linhas = Object.values(grp).sort((a, b) => (a.key === 'semsetor') - (b.key === 'semsetor') || a.key.startsWith('set:') - b.key.startsWith('set:') || a.nome.localeCompare(b.nome));
+  const fRN = ui.ncRN && grp[ui.ncRN] ? ui.ncRN : '', fSt = ui.ncSt || '';
+  const lista = doMes.filter((x) => (!fRN || grupo(x).key === fRN) && (!fSt || (fSt === 'ok' ? x.okBI : fSt === 'nok' ? stNC(x).k === 'nok' : !x.okBI && stNC(x).k !== 'nok')))
+    .sort((a, b) => b.cad.localeCompare(a.cad));
+  const marc = (x) => S.notas.find((n) => n.id === `nc|${x.pdv}`) || {};
+  const card = (x, s) => {
+    const n = marc(x), gk = grupo(x);
+    return `<div class="prosp ${s.k === 'ok' ? 'comprador' : s.k === 'nok' ? 'semresp' : s.k === 'janela' ? (s.proxPlan === today() ? 'aguardando' : 'cadastrado') : 'validar'}">
+      <div class="pl1"><b>${esc(x.nome)}</b><span class="pst ${s.k === 'ok' ? 'comprador' : s.k === 'nok' ? 'semresp' : s.k === 'janela' ? 'cadastrado' : 'validar'}">${s.t}${s.falta != null ? ` · ${s.falta === 0 ? 'vence hoje' : `faltam ${s.falta}d`}` : ''}</span></div>
+      <small><a href="#" data-act="pdv-detail" data-cod="${esc(x.pdv)}">${esc(x.pdv)}</a> · ${esc(gk.nome)}${!semSetor(x) && !gk.key.startsWith('set:') ? ` (setor ${esc(x.rn)})` : ''} · cadastro ${fmtBR(x.cad)} (${diasEntre(x.cad, today())}d) · ${esc(x.origem || '')}${x.freq && x.freq !== 'Indefinido' ? ' · visita ' + esc(x.freq.replace(/\/$/, '')) : ''}</small>
+      <small>👉 ${esc(s.m)}</small>
+      <small>1ª plan. ${x.pl1 ? fmtBR(x.pl1) : '—'} / efet. ${x.ef1 ? fmtBR(x.ef1) : '—'} · 2ª plan. ${x.pl2 ? fmtBR(x.pl2) : '—'} / efet. ${x.ef2 ? fmtBR(x.ef2) : '—'}${x.prox ? ' · próx. ' + fmtBR(x.prox) : ''}</small>
+      <small>📍 ${esc([x.end, x.compl, x.cidade].filter(Boolean).join(' · '))}${x.tel && !/^43900000000$/.test(x.tel) ? ` · 📞 <a href="tel:${esc(x.tel.replace(/\D/g, ''))}">${esc(x.tel)}</a>` : ''}</small>
+      <div class="pacoes">${[['falei', 'Falei com o RN'], ['setor', 'Aloquei setor'], ['visitei', 'Visitei eu mesmo']].map(([c, t]) => `<label><input type="checkbox" data-nc="${esc(x.pdv)}" data-campo="${c}" ${n[c] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+    </div>`;
+  };
+  const cont = (k) => agir.filter((a) => a.s.k === k).length;
+
+  return `<section class="card kpi12">
+      <header><h3>🆕 KPI 3 · Novos Cadastros Visitados</h3>
+        <span class="tri-nav"><button class="icon sm" data-act="nc-tri" data-d="-3" aria-label="Trimestre anterior">‹</button><b>${T.nome}</b><button class="icon sm" data-act="nc-tri" data-d="3" aria-label="Próximo trimestre">›</button></span></header>
+      <div class="chips">${porMes.map((m) => `<button class="sm ${m.k === mesAtual.k ? 'on' : ''}" data-act="nc-mes" data-k="${m.k}">${m.n} · ${pct(m.ok, m.base)}</button>`).join('')}</div>
+      <div class="k12">
+        <div class="k12-big"><b class="${real * 100 >= meta ? 'okc' : 'late'}">${(real * 100).toFixed(0)}%</b><span>${pm.ok} visitado(s) OK ÷ ${pm.base} cadastro(s) de ${mesAtual.n}</span>
+          <small>${pm.base ? `Meta ${meta}% · ${faltam ? `faltam <b>${faltam}</b>` : 'meta batida ✓'} · projeção ${pct(pm.proj, pm.base)} (OK + visita planejada no prazo)` : `Sem cadastros em ${mesAtual.n} neste planificador`}${mesAtual.k < today().slice(0, 7) && Number(today().slice(8)) <= 15 && mesAtual.k === mesPadrao ? ` · <b>safra aberta até 15/${today().slice(5, 7)}</b>` : ''}</small></div>
+        <div class="funil">
+          ${porMes.map((m) => `<div class="fun"><span class="fun-l">${m.n}</span><span class="fun-b"><i style="width:${m.base ? (m.ok / m.base) * 100 : 0}%"></i></span><b>${m.ok}/${m.base}</b></div>`).join('')}
+          <small class="hint">${T.nome}: real ${pct(tok, tb)} (ponderado ${tok}/${tb}) · meta ${meta}% (média simples) · fecha no dia 15 do mês seguinte</small>
+        </div>
+      </div>
+      ${P.filtroCompr ? '<div class="banner">⚠️ Este export veio com o filtro "compradores = 0" — só PDVs que ainda não compraram. O KPI conta todos os cadastros do mês; exporte sem esse filtro para o % bater com o BI.</div>' : ''}
+      <span class="hint">OK = 1ª ou 2ª visita planejada efetiva até o 15º dia após o cadastro (coluna "Novo Cadastro Visitado OK" do BI). Base: ${esc(P.arquivo)}, importado ${new Date(P.em).toLocaleDateString('pt-BR')}.</span>
+      <div><button class="sm" data-act="nc-import">Atualizar planificador</button>${input}</div>
+    </section>
+
+    <section class="card">
+      <header><h3>⏱️ Agir agora · dentro dos 15 dias (${agir.length})</h3></header>
+      <div class="chips">${[['setor', 'sem setor de RN'], ['semplan', 'sem visita planejada'], ['fora', 'visita após o prazo'], ['janela', 'visita planejada no prazo']].map(([k, t]) => cont(k) ? `<span class="pst ${k === 'janela' ? 'cadastrado' : k === 'setor' ? 'semresp' : 'validar'}">${cont(k)} ${t}</span>` : '').join(' ')}</div>
+      ${agir.length ? `<div class="plist">${agir.map((a) => card(a.x, a.s)).join('')}</div>` : '<span class="hint">Nenhum cadastro pendente dentro do prazo. 👏</span>'}
+      <span class="hint">Sem setor: aloque o PDV no setor padrão do RN no Promax. Sem visita no prazo: ajuste o planejamento para cair até o 15º dia.</span>
+    </section>
+
+    <section class="card">
+      <header><h3>Por RN · cadastros de ${mesAtual.n}</h3></header>
+      <div class="tbl"><table class="cob cli"><thead><tr><th>RN</th><th>Cadastros</th><th>OK</th><th>%</th><th>No prazo</th><th>NOK</th></tr></thead>
+      <tbody>${linhas.map((y) => `<tr class="${fRN === y.key ? 'sel' : ''} tap" data-act="nc-rn" data-k="${esc(y.key)}"><td>${esc(y.nome)}</td><td><b>${y.base}</b></td><td>${y.ok}</td><td class="${y.base && y.ok / y.base >= meta / 100 ? 'okc' : 'late'}">${pct(y.ok, y.base)}</td><td>${y.jan}</td><td class="${y.nok ? 'late' : ''}">${y.nok}</td></tr>`).join('')}
+      <tr class="tot"><td>Total</td><td><b>${pm.base}</b></td><td>${pm.ok}</td><td>${pct(pm.ok, pm.base)}</td><td>${linhas.reduce((n, y) => n + y.jan, 0)}</td><td>${linhas.reduce((n, y) => n + y.nok, 0)}</td></tr></tbody></table></div>
+    </section>
+
+    <section class="card filtros">
+      <div class="chips vdefil"><span class="hint">Mostrar:</span>${[['', 'Todos'], ['ok', 'OK'], ['prazo', 'No prazo'], ['nok', 'NOK']].map(([v, t]) => `<button class="sm ${fSt === v ? 'on' : ''}" data-act="nc-st" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="chips vdefil"><span class="hint">👤 RN:</span><button class="sm ${!fRN ? 'on' : ''}" data-act="nc-rn" data-k="">Todos</button>${linhas.map((y) => `<button class="sm ${fRN === y.key ? 'on' : ''}" data-act="nc-rn" data-k="${esc(y.key)}">${esc(y.nome)} (${y.base})</button>`).join('')}</div>
+    </section>
+    <h2 class="sec">Cadastros de ${mesAtual.n} (${lista.length})</h2>
+    ${lista.length ? `<div class="plist">${lista.map((x) => card(x, stNC(x))).join('')}</div>` : '<div class="empty">Nada por aqui.</div>'}`;
+}
+
+/* =========================================================================
    CLIENTES — cadastros sem compra e novos cadastros (da base de clientes)
    ========================================================================= */
 const brToIso = (x) => { const m = String(x || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
@@ -2827,7 +2994,9 @@ function viewClientes() {
   const abas = (t) => `<div class="tabs" role="tablist">
       <button class="${t === 'prosp' ? 'on' : ''}" data-act="cli-tab" data-t="prosp">🎯 Prospect (KPI 12)</button>
       <button class="${t === 'cad' ? 'on' : ''}" data-act="cli-tab" data-t="cad">Cadastros</button>
+      <button class="${t === 'ncv' ? 'on' : ''}" data-act="cli-tab" data-t="ncv">🆕 NC Visitados</button>
       <button class="${t === 'conect' ? 'on' : ''}" data-act="cli-tab" data-t="conect">📶 Conectividade</button></div>`;
+  if (ui.cliTab === 'ncv') return abas('ncv') + viewNCV();
   if (!ui.cliTab || ui.cliTab === 'prosp') return abas('prosp') + viewProspect();
   if (ui.cliTab === 'conect') return abas('conect') + viewConect();
   if (!S.clientes.length) return abas('cad') + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
@@ -3039,6 +3208,11 @@ const ACTIONS = {
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
   'comod-import': () => $('#comodfile').click(),
   'plan-import': () => $('#planfile').click(),
+  'nc-import': () => $('#ncfile').click(),
+  'nc-mes': (b) => { ui.ncMes = b.dataset.k; ui.ncRN = ''; render(); },
+  'nc-tri': (b) => { const x = parse((ui.ncTri || today()).slice(0, 8) + '01'); ui.ncTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); ui.ncMes = ''; render(); },
+  'nc-rn': (b) => { ui.ncRN = ui.ncRN === b.dataset.k ? '' : b.dataset.k; render(); },
+  'nc-st': (b) => { ui.ncSt = b.dataset.v; render(); },
   'cx-mes': (b) => { ui.cxMes = b.dataset.k; render(); },
   'cx-tri': (b) => { const x = parse((ui.cxTri || today()).slice(0, 8) + '01'); ui.cxTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); ui.cxMes = ''; render(); },
   'cx-rn': (b) => { ui.cxRN = ui.cxRN === b.dataset.k ? '' : b.dataset.k; render(); },
@@ -3108,6 +3282,12 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'prospfile' && t.files[0]) { importProspects(t.files[0]); t.value = ''; return; }
   if (t.id === 'comodfile' && t.files[0]) { importComodatos(t.files[0]); t.value = ''; return; }
   if (t.id === 'planfile' && t.files[0]) { importPlanCoolers(t.files[0]); t.value = ''; return; }
+  if (t.id === 'ncfile' && t.files[0]) { importPlanCad(t.files[0]); t.value = ''; return; }
+  if (t.dataset.nc) {
+    const id = `nc|${t.dataset.nc}`, n = S.notas.find((x) => x.id === id) || { id };
+    n[t.dataset.campo] = t.checked; n[t.dataset.campo + 'Em'] = t.checked ? today() : null; await save('notas', n);
+    toast(t.checked ? 'Marcado ✓' : 'Desmarcado'); return;
+  }
   if (t.dataset.cx) {
     const id = `cx|${t.dataset.cx}|${t.dataset.mes}`, n = S.notas.find((x) => x.id === id) || { id };
     n.ok = t.checked; n.em = today(); await save('notas', n); toast(t.checked ? 'Conexão marcada ✓' : 'Conexão desmarcada'); render(); return;
