@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '29';
+const APP_VERSION = '30';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1497,6 +1497,8 @@ function viewCadastros() {
         <button class="primary" data-act="prosp-import">Importar</button><input type="file" id="prospfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Comodatos · KPI 14</b><small>CSV do relatório de comodatos · ${S.config.comodatos ? `${S.config.comodatos.lista.length} freezers · ${new Date(S.config.comodatos.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
         <button class="primary" data-act="comod-import">Importar</button><input type="file" id="comodfile" accept=".csv" hidden></div>
+      <div class="imp"><div><b>Planificador de coolers · KPI 14</b><small>XLSX do BI de Instalação (Conectividade = Sim) · ${S.config.planCoolers ? `${S.config.planCoolers.lista.length} coolers · ${new Date(S.config.planCoolers.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
+        <button class="primary" data-act="plan-import">Importar</button><input type="file" id="planfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Backup / lançamentos</b><small>Arquivo .json (backup do app ou resumo semanal que eu preparo)</small></div>
         <button data-act="import">Importar</button><input type="file" id="importfile" hidden></div>
       <span class="hint">${nuvemOk() ? 'Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.' : 'Cada importação fica neste aparelho.'}</span>
@@ -2156,6 +2158,13 @@ async function baixar() {
     for (const row of rows) {
       desde = row.servidor_em;
       const at = isoN(row.atualizado);
+      if (row.store === 'base' && row.id === 'planCoolers') {
+        if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.planCoolers?.em || '')) {
+          S.config.planCoolers = row.data; S.config.planEnviadoEm = row.data.em; total++;
+          toast(`Planificador de coolers atualizado pela nuvem (${row.data.lista.length})`);
+        }
+        continue;
+      }
       if (row.store === 'base' && row.id === 'comodatos') {
         if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.comodatos?.em || '')) {
           S.config.comodatos = row.data; S.config.comodEnviadoEm = row.data.em; total++;
@@ -2225,6 +2234,13 @@ async function enviar() {
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // planificador de coolers (KPI 14): uma linha só
+  const pc = S.config.planCoolers;
+  if (pc?.em && S.config.planEnviadoEm !== pc.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'planCoolers', data: pc, deleted: false, atualizado: isoN(pc.em) }]) });
+    S.config.planEnviadoEm = pc.em;
   }
   // comodatos (KPI 14): uma linha só
   const cm = S.config.comodatos;
@@ -2630,48 +2646,111 @@ async function importComodatos(file) {
 
 const mesesTri = (T) => [0, 1, 2].map((i) => { const x = new Date(+T.de.slice(0, 4), +T.de.slice(5, 7) - 1 + i, 1); return { k: iso(x).slice(0, 7), ini: iso(x), fim: iso(new Date(x.getFullYear(), x.getMonth() + 1, 0)), n: x.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') }; });
 const segOff = (cli) => /^AS\b/i.test(String(cliente(cli)?.segmento || '').trim());
-/* cooler conta no mês se já estava emitido até o fim do mês e não foi recolhido antes do início */
-const instaladoNoMes = (c, m) => c.emissao && c.emissao >= (cfg().conectDesde || '2025-09-01') && c.emissao <= m.fim && (!c.recolha || c.recolha >= m.ini) && (c.saldo < 0 || c.recolha);
-const conectou = (c, mk) => !!S.notas.find((n) => n.id === `cx|${c.id}|${mk}`)?.ok;
+
+/* ---- Planificador do BI de Instalação (base oficial do KPI 14) ---- */
+async function importPlanCoolers(file) {
+  let rows;
+  try {
+    if (/\.csv$/i.test(file.name)) {
+      const b = await file.arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+      const first = t.slice(0, t.indexOf('\n'));
+      rows = parseCSV(t, first.split(';').length >= first.split(',').length ? ';' : ',');
+    } else rows = await lerXlsx(file);
+  } catch (e) { alert(`Não consegui ler "${file.name}": ${e.message}`); return; }
+  const hi = rows.findIndex((r) => r.some((c) => norm(c) === 'equipamento de conectividade'));
+  if (hi < 0) { alert('Arquivo não reconhecido: não achei a coluna "Equipamento de Conectividade". Use o Planificador do BI de Instalação com o filtro Conectividade – Tipo = Sim.'); return; }
+  const head = rows[hi].map((h) => norm(h));
+  const at = (h) => head.indexOf(h), ult = (h) => head.lastIndexOf(h);
+  const ix = { catPdv: at('categoria'), pdv: at('pdv'), nome: at('nome fantasia'), prox: at('proxima visita'), setor: at('cod setor'), rn: at('cod rn'),
+    inst: at('data instalacao'), recolha: at('data recolha'), catEquip: ult('categoria'), marca: at('marca'), id: at('id do equipamento interno'),
+    equip: at('equipamento'), temConect: at('equipamento de conectividade'), conexao: at('conexao'), ultima: at('ultima conexao'), etiqueta: at('etiqueta'), rg: at('rg'), novo: at('equipamento novo') };
+  const g = (r, k) => (ix[k] >= 0 ? r[ix[k]] ?? '' : '');
+  const lista = [];
+  for (const r of rows.slice(hi + 1)) {
+    const pdv = normCod(String(g(r, 'pdv')).trim()), id = String(g(r, 'id')).trim() || String(g(r, 'etiqueta')).trim();
+    if (!pdv || !id || !/^\d/.test(pdv)) continue; // ignora "Filtros aplicados" e linhas vazias
+    lista.push({ id, pdv, nome: String(g(r, 'nome')).trim(), catPdv: String(g(r, 'catPdv')).trim(), prox: dataPlanilha(g(r, 'prox')), setor: String(g(r, 'setor')).trim(),
+      inst: dataPlanilha(g(r, 'inst')), recolha: dataPlanilha(g(r, 'recolha')), catEquip: String(g(r, 'catEquip')).trim(), marca: String(g(r, 'marca')).trim(),
+      equip: String(g(r, 'equip')).trim(), temConect: norm(g(r, 'temConect')) === 'sim', conexao: String(g(r, 'conexao')).trim(), ultima: dataPlanilha(g(r, 'ultima')),
+      etiqueta: String(g(r, 'etiqueta')).trim(), rg: String(g(r, 'rg')).trim() });
+  }
+  if (!lista.length) { alert('Nenhum equipamento encontrado no arquivo.'); return; }
+  const anos = [...new Set(lista.map((c) => c.inst.slice(0, 4)).filter(Boolean))].sort();
+  if (!confirm(`Planificador de coolers: ${lista.length} equipamento(s) com conectividade, instalados em ${anos.join(', ')}.\n${lista.filter((c) => /sensify/i.test(c.conexao)).length} já conectaram (Sensify).\n\nImportar como base oficial do KPI 14? Substitui o planificador anterior.`)) return;
+  S.config.planCoolers = { em: new Date().toISOString(), arquivo: file.name, lista };
+  await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
+  render(); toast(`${lista.length} cooler(s) conectados importados do BI`);
+}
+
+/* Lista única de coolers para o KPI: planificador do BI (oficial) ou, sem ele, comodatos desde a data de corte */
+function coolersKPI() {
+  const P = S.config.planCoolers, C = S.config.comodatos;
+  const comodPorSerie = (et) => { const e = String(et || '').replace(/\D/g, ''); return e && C ? C.lista.find((c) => { const s = String(c.serie || '').replace(/\D/g, '').replace(/^0+/, ''); return s.length >= 4 && (e === String(c.serie).replace(/\D/g, '') || e.endsWith(s)); }) : null; };
+  if (P?.lista?.length) {
+    // próxima visita do export pode já ter passado: avança semana a semana (periodicidade semanal)
+    const proxReal = (d) => { if (!d) return ''; let x = d; while (x < today()) x = addDays(x, 7); return x; };
+    return { fonte: 'bi', lista: P.lista.map((x) => { const cm = comodPorSerie(x.etiqueta), prox = proxReal(x.prox);
+      return { id: x.id, cliente: x.pdv, nome: x.nome, setor: x.setor.padStart(5, '0'), dia: prox ? DIA_VDE[dow(prox)] : '', prox, descricao: x.equip, serie: x.etiqueta, ref: cm ? `comodato ${cm.id}` : '',
+        inst: x.inst, recolha: x.recolha, off: false, ultima: x.ultima, conexao: x.conexao, catPdv: x.catPdv, catEquip: x.catEquip, statusCli: '' }; }) };
+  }
+  if (!C?.lista?.length) return { fonte: '', lista: [] };
+  const desde = cfg().conectDesde || '2025-09-01';
+  return { fonte: 'comod', lista: C.lista.filter((c) => c.emissao >= desde && (c.saldo < 0 || c.recolha)).map((c) => ({ id: c.id, cliente: c.cliente, nome: c.nome, setor: c.setor,
+    dia: (c.rota || '').toUpperCase().slice(0, 3), prox: '', descricao: c.descricao, serie: c.serie, ref: `comodato ${c.id}`, inst: c.emissao, recolha: c.recolha,
+    off: segOff(c.cliente), ultima: '', conexao: '', statusCli: c.statusCli })) };
+}
+/* cooler conta no mês se já estava instalado até o fim do mês e não foi recolhido antes do início */
+const instaladoNoMes = (c, m) => c.inst && c.inst <= m.fim && (!c.recolha || c.recolha >= m.ini);
+/* conectou no mês: última conexão do BI dentro do mês, ou marcado por você */
+const conectou = (c, mk) => (c.ultima && c.ultima.startsWith(mk)) || !!S.notas.find((n) => n.id === `cx|${c.id}|${mk}`)?.ok;
+const conectouBI = (c, mk) => !!(c.ultima && c.ultima.startsWith(mk));
 
 function viewConect() {
-  const C = S.config.comodatos;
-  const input = '<input type="file" id="comodfile" accept=".csv" hidden>';
-  if (!C?.lista?.length) return `<section class="card"><header><h3>📶 KPI 14 · Coolers Conectados</h3></header>
-      <span class="hint">Importe o <b>relatório de comodatos</b> (CSV do sistema). O app separa os refrigeradores/freezers emitidos a partir de ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} que ainda estão no PDV — os que têm conectividade Sensify.</span>
-      <button class="primary" data-act="comod-import" style="justify-self:start">Importar comodatos (.csv)</button>${input}</section>`;
+  const K = coolersKPI();
+  const input = '<input type="file" id="comodfile" accept=".csv" hidden><input type="file" id="planfile" accept=".xlsx,.csv" hidden>';
+  if (!K.lista.length) return `<section class="card"><header><h3>📶 KPI 14 · Coolers Conectados</h3></header>
+      <span class="hint">Importe o <b>Planificador do BI de Instalação</b> (filtros: Operação, Conectividade – Tipo = Sim, Categoria PDV = ON Trade e Vizinhança). Sem ele, dá para usar o relatório de comodatos como aproximação.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="plan-import">Importar planificador (.xlsx)</button><button data-act="comod-import">Importar comodatos (.csv)</button></div>${input}</section>`;
+  const bi = K.fonte === 'bi';
   const T = triDe(ui.cxTri || today()), M = mesesTri(T);
   const mesAtual = M.find((m) => m.k === (ui.cxMes || today().slice(0, 7))) || M.find((m) => m.k === today().slice(0, 7)) || M[M.length - 1];
   const incluirOff = !!ui.cxOff;
-  const elegivel = (c) => incluirOff || !segOff(c.cliente);
+  const elegivel = (c) => incluirOff || !c.off;
   const meta = Number(cfg().metaConect) || 60;
-  // KPI por mês do tri (ponderado no tri)
-  const porMes = M.map((m) => { const base = C.lista.filter((c) => instaladoNoMes(c, m) && elegivel(c)); const ok = base.filter((c) => conectou(c, m.k)).length; return { ...m, base: base.length, ok }; });
+  const porMes = M.map((m) => { const base = K.lista.filter((c) => instaladoNoMes(c, m) && elegivel(c)); const ok = base.filter((c) => conectou(c, m.k)).length; return { ...m, base: base.length, ok }; });
   const totBase = porMes.reduce((n, m) => n + m.base, 0), totOk = porMes.reduce((n, m) => n + m.ok, 0);
-  const realTri = totBase ? totOk / totBase : 0;
   const pm = porMes.find((m) => m.k === mesAtual.k);
   const realMes = pm.base ? pm.ok / pm.base : 0, faltam = Math.max(0, Math.ceil((meta / 100) * pm.base) - pm.ok);
-  // lista do mês escolhido
   const hojeDia = DIA_VDE[dow(today())];
-  const lista0 = C.lista.filter((c) => instaladoNoMes(c, mesAtual));
-  const grupoC = (c) => { const rn = rnDoSetor(c.setor); return rn ? { key: rn.id, nome: rn.nome } : { key: 'set:' + c.setor, nome: 'Sem RN' }; };
+  const visitaHoje = (c) => (c.prox ? c.prox === today() : c.dia === hojeDia);
+  const lista0 = K.lista.filter((c) => instaladoNoMes(c, mesAtual));
+  const grupoC = (c) => { const rn = rnDoSetor(c.setor) || rnDoSetorNum(c.setor); return rn ? { key: rn.id, nome: rn.nome } : { key: 'set:' + c.setor, nome: 'Sem RN' }; };
   const grp = {};
   for (const c of lista0.filter(elegivel)) { const gk = grupoC(c), x = grp[gk.key] = grp[gk.key] || { ...gk, setor: c.setor, base: 0, ok: 0 }; x.base++; if (conectou(c, mesAtual.k)) x.ok++; }
-  const linhas = Object.values(grp).sort((a, b) => a.key.startsWith('set:') - b.key.startsWith('set:') || a.nome.localeCompare(b.nome));
+  const linhas = Object.values(grp).sort((a, b) => a.key.startsWith('set:') - b.key.startsWith('set:') || a.nome.localeCompare(b.nome) || a.setor.localeCompare(b.setor));
   const fRN = ui.cxRN && grp[ui.cxRN] ? ui.cxRN : '', fDia = ui.cxDia === 'hoje' ? hojeDia : ui.cxDia || '', so = ui.cxSo || '';
   const q = norm(ui.cxBusca);
-  const lista = lista0.filter((c) => (!fRN || grupoC(c).key === fRN) && (!fDia || (c.rota || '').toUpperCase().slice(0, 3) === fDia || (cliente(c.cliente)?.diaVisita || '').split('/').includes(fDia))
-    && (!so || (so === 'pend' ? !conectou(c, mesAtual.k) : conectou(c, mesAtual.k))) && (!q || norm(`${c.cliente} ${c.nome} ${nomeCli(cliente(c.cliente))} ${c.serie} ${c.id}`).includes(q)))
-    .sort((a, b) => conectou(a, mesAtual.k) - conectou(b, mesAtual.k) || ((b.rota || '').slice(0, 3) === hojeDia) - ((a.rota || '').slice(0, 3) === hojeDia) || a.setor.localeCompare(b.setor) || a.nome.localeCompare(b.nome));
+  const lista = lista0.filter((c) => (!fRN || grupoC(c).key === fRN) && (!fDia || c.dia === fDia) && (!so || (so === 'pend' ? !conectou(c, mesAtual.k) : conectou(c, mesAtual.k)))
+    && (!q || norm(`${c.cliente} ${c.nome} ${nomeCli(cliente(c.cliente))} ${c.serie} ${c.id} ${c.ref}`).includes(q)))
+    .sort((a, b) => conectou(a, mesAtual.k) - conectou(b, mesAtual.k) || visitaHoje(b) - visitaHoje(a) || (a.prox || '9').localeCompare(b.prox || '9') || a.setor.localeCompare(b.setor) || a.nome.localeCompare(b.nome));
   const pct = (a, b) => (b ? (a / b * 100).toFixed(0) + '%' : '—');
+  // comodatos de freezer desde a data de corte que não aparecem no planificador
+  let foraBI = [];
+  if (bi && S.config.comodatos) {
+    const desde = cfg().conectDesde || '2025-09-01', ets = K.lista.map((c) => String(c.serie).replace(/\D/g, ''));
+    foraBI = S.config.comodatos.lista.filter((c) => c.emissao >= desde && c.saldo < 0 && !c.recolha && !ets.some((e) => { const s = String(c.serie || '').replace(/\D/g, '').replace(/^0+/, ''); return s.length >= 4 && (e === String(c.serie).replace(/\D/g, '') || e.endsWith(s)); }));
+  }
 
   const item = (c) => {
-    const cli = cliente(c.cliente), off = segOff(c.cliente), dia = (c.rota || '').toUpperCase().slice(0, 3), hj = dia === hojeDia;
-    return `<div class="prosp cx ${conectou(c, mesAtual.k) ? 'comprador' : hj ? 'aguardando' : ''}">
-      <div class="pl1"><b>${esc(nomeCli(cli) || c.nome)}</b>${off ? '<span class="pst">AS · fora da meta</span>' : ''}${conectou(c, mesAtual.k) ? `<span class="pst comprador">Conectado ${mesAtual.n}</span>` : ''}</div>
-      <small><a href="#" data-act="pdv-detail" data-cod="${esc(c.cliente)}">${esc(c.cliente)}</a> · ${esc(grupoC(c).nome)} (setor ${esc(c.setor)})${dia ? ` · rota ${dia}` : ''}${hj ? ' · <b class="okc">visita hoje</b>' : ''}${c.statusCli && c.statusCli !== 'ATIVO' ? ` · <b class="late">${esc(c.statusCli)}</b>` : ''}</small>
-      <small>❄️ ${esc(c.descricao)} · série ${esc(c.serie || '—')} · comodato ${esc(c.id)} · emitido ${fmtBR(c.emissao)}/${c.emissao.slice(2, 4)}${c.recolha ? ` · <b class="late">recolhido ${fmtBR(c.recolha)}</b>` : ''}</small>
-      <div class="pacoes">${M.map((m) => instaladoNoMes(c, m) ? `<label><input type="checkbox" data-cx="${esc(c.id)}" data-mes="${m.k}" ${conectou(c, m.k) ? 'checked' : ''}><span>Conectou ${m.n}</span></label>` : '').join('')}
+    const cli = cliente(c.cliente), hj = visitaHoje(c), ok = conectou(c, mesAtual.k), okBI = conectouBI(c, mesAtual.k);
+    return `<div class="prosp cx ${ok ? 'comprador' : hj ? 'aguardando' : ''}">
+      <div class="pl1"><b>${esc(nomeCli(cli) || c.nome)}</b>${c.off ? '<span class="pst">AS · fora da meta</span>' : ''}${ok ? `<span class="pst comprador">Conectado ${mesAtual.n}${okBI ? ' (BI)' : ''}</span>` : ''}</div>
+      <small><a href="#" data-act="pdv-detail" data-cod="${esc(c.cliente)}">${esc(c.cliente)}</a> · ${esc(grupoC(c).nome)} (setor ${esc(c.setor)})${c.prox ? ` · próx. visita ${c.prox === today() ? '<b class="okc">hoje</b>' : fmtBR(c.prox)}` : c.dia ? ` · rota ${c.dia}${hj ? ' · <b class="okc">visita hoje</b>' : ''}` : ''}${c.catPdv ? ' · ' + esc(c.catPdv) : ''}${c.statusCli && c.statusCli !== 'ATIVO' ? ` · <b class="late">${esc(c.statusCli)}</b>` : ''}</small>
+      <small>❄️ ${esc(c.descricao)}${c.catEquip ? ' · ' + esc(c.catEquip) : ''} · ${bi ? 'etiqueta' : 'série'} ${esc(c.serie || '—')}${c.ref ? ' · ' + esc(c.ref) : ''} · instalado ${fmtBR(c.inst)}/${c.inst.slice(2, 4)}${c.recolha ? ` · <b class="late">recolhido ${fmtBR(c.recolha)}</b>` : ''}</small>
+      ${bi ? `<small>📶 ${c.ultima ? `última conexão <b>${fmtBR(c.ultima)}/${c.ultima.slice(2, 4)}</b>` : '<b class="late">nunca conectou</b>'}${c.conexao ? ' · ' + esc(c.conexao) : ''}</small>` : ''}
+      <div class="pacoes">${M.map((m) => instaladoNoMes(c, m) ? (conectouBI(c, m.k) ? `<label><input type="checkbox" checked disabled><span>Conectou ${m.n} (BI)</span></label>` : `<label><input type="checkbox" data-cx="${esc(c.id)}" data-mes="${m.k}" ${conectou(c, m.k) ? 'checked' : ''}><span>Conectou ${m.n}</span></label>`) : '').join('')}
         <button type="button" class="sm ghost" data-act="cx-nao" data-id="${esc(c.id)}">Não conecta → pendência</button></div>
     </div>`;
   };
@@ -2688,8 +2767,10 @@ function viewConect() {
           <small class="hint">${T.nome}: real ${pct(totOk, totBase)} (ponderado: ${totOk}/${totBase}) · meta ${meta}% (média simples)</small>
         </div>
       </div>
-      <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px"><input type="checkbox" data-cxoff ${incluirOff ? 'checked' : ''}> Incluir PDVs AS (OFF Trade) na conta</label>
-      <span class="hint">Base: freezers de comodato emitidos desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} e ainda no PDV (${esc(C.arquivo)}, importado ${new Date(C.em).toLocaleDateString('pt-BR')}). Marque "Conectou" quando o BI de Instalação mostrar a conexão Sensify do mês.</span>
+      ${bi ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px"><input type="checkbox" data-cxoff ${incluirOff ? 'checked' : ''}> Incluir PDVs AS (OFF Trade) na conta</label>`}
+      <span class="hint">${bi ? `Base oficial: Planificador do BI de Instalação (${esc(S.config.planCoolers.arquivo)}, importado ${new Date(S.config.planCoolers.em).toLocaleDateString('pt-BR')}). "Conectou" vem da Última conexão do BI; você pode marcar à mão o que souber antes da próxima importação.`
+        : `Aproximação pelos comodatos de freezer emitidos desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)}. Importe o Planificador do BI para usar a base oficial.`}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sm" data-act="plan-import">${bi ? 'Atualizar' : 'Importar'} planificador do BI</button><button class="sm ghost" data-act="comod-import">Atualizar comodatos</button></div>${input}
     </section>
 
     <section class="card">
@@ -2702,22 +2783,24 @@ function viewConect() {
     <section class="card filtros">
       <div class="chips vdefil"><span class="hint">Mostrar:</span>${[['', 'Todos'], ['pend', 'Não conectados'], ['ok', 'Conectados']].map(([v, t]) => `<button class="sm ${so === v ? 'on' : ''}" data-act="cx-so" data-v="${v}">${t}</button>`).join('')}</div>
       <div class="chips vdefil"><span class="hint">👤 RN:</span><button class="sm ${!fRN ? 'on' : ''}" data-act="cx-rn" data-k="">Todos</button>${linhas.map((x) => `<button class="sm ${fRN === x.key ? 'on' : ''}" data-act="cx-rn" data-k="${esc(x.key)}">${esc(x.nome === 'Sem RN' ? 'Sem RN ' + x.setor : x.nome)} (${x.base - x.ok})</button>`).join('')}</div>
-      <div class="chips vdefil"><span class="hint">🚚 Dia da rota:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cxDia || '') === v ? 'on' : ''}" data-act="cx-dia" data-v="${v}">${t}</button>`).join('')}</div>
-      <div class="toolbar" style="margin:0"><input class="search" type="search" placeholder="Buscar cliente, série, comodato…" value="${esc(ui.cxBusca)}" data-input="cxBusca">
+      <div class="chips vdefil"><span class="hint">🚚 Dia da visita:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cxDia || '') === v ? 'on' : ''}" data-act="cx-dia" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="toolbar" style="margin:0"><input class="search" type="search" placeholder="Buscar cliente, etiqueta, comodato…" value="${esc(ui.cxBusca)}" data-input="cxBusca">
         <div class="tb-actions"><button data-act="cx-csv">Exportar lista</button></div></div>
     </section>
     <h2 class="sec">Coolers · ${mesAtual.n} (${lista.length})</h2>
     ${lista.length ? `<div class="plist">${lista.map(item).join('')}</div>` : '<div class="empty">Nada por aqui.</div>'}
-    <div><button data-act="comod-import">Atualizar comodatos (.csv)</button>${input}</div>`;
+    ${foraBI.length ? `<details class="card"><summary><b>Freezers em comodato desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} que não estão no planificador (${foraBI.length})</b></summary>
+      <span class="hint">Não aparecem no BI como equipamento com conectividade (ou o export filtrou o ano). Vale confirmar se têm controlador Sensify.</span>
+      <div class="list">${foraBI.sort((a, b) => b.emissao.localeCompare(a.emissao)).map((c) => `<button class="item" data-act="pdv-detail" data-cod="${esc(c.cliente)}"><span class="main"><b>${esc(nomeCli(cliente(c.cliente)) || c.nome)}</b><small>${esc(c.cliente)} · setor ${esc(c.setor)} · ${esc(c.descricao)} · série ${esc(c.serie || '—')} · emitido ${fmtBR(c.emissao)}/${c.emissao.slice(2, 4)}</small></span></button>`).join('')}</div></details>` : ''}`;
 }
 
 async function exportConectCSV() {
-  const C = S.config.comodatos; if (!C) return;
+  const K = coolersKPI(); if (!K.lista.length) return;
   const T = triDe(ui.cxTri || today()), M = mesesTri(T);
-  const rows = [['Nro Comodato', 'Cód. Cliente', 'Cliente', 'Setor', 'RN', 'Rota', 'Equipamento', 'Série', 'Emissão', 'Segmento', ...M.map((m) => `Conectou ${m.n}`)]];
-  for (const c of C.lista.filter((c) => M.some((m) => instaladoNoMes(c, m)))) {
+  const rows = [['ID / Comodato', 'Cód. Cliente', 'Cliente', 'Setor', 'RN', 'Próx. visita / rota', 'Equipamento', 'Etiqueta / série', 'Instalação', 'Última conexão', ...M.map((m) => `Conectou ${m.n}`)]];
+  for (const c of K.lista.filter((c) => M.some((m) => instaladoNoMes(c, m)))) {
     const cli = cliente(c.cliente);
-    rows.push([c.id, c.cliente, nomeCli(cli) || c.nome, c.setor, rnDoSetor(c.setor)?.nome || '', c.rota, c.descricao, c.serie, brDate(c.emissao), cli?.segmento || '', ...M.map((m) => (instaladoNoMes(c, m) ? (conectou(c, m.k) ? 'Sim' : 'Não') : '—'))]);
+    rows.push([c.id, c.cliente, nomeCli(cli) || c.nome, c.setor, (rnDoSetor(c.setor) || rnDoSetorNum(c.setor))?.nome || '', c.prox ? brDate(c.prox) : c.dia, c.descricao, c.serie, brDate(c.inst), brDate(c.ultima), ...M.map((m) => (instaladoNoMes(c, m) ? (conectou(c, m.k) ? 'Sim' : 'Não') : '—'))]);
   }
   await shareOrDownload(csvBlob(rows), `coolers-conectados_${T.de.slice(0, 7)}_tri.csv`);
 }
@@ -2949,6 +3032,7 @@ const ACTIONS = {
   'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; render(); },
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
   'comod-import': () => $('#comodfile').click(),
+  'plan-import': () => $('#planfile').click(),
   'cx-mes': (b) => { ui.cxMes = b.dataset.k; render(); },
   'cx-tri': (b) => { const x = parse((ui.cxTri || today()).slice(0, 8) + '01'); ui.cxTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); ui.cxMes = ''; render(); },
   'cx-rn': (b) => { ui.cxRN = ui.cxRN === b.dataset.k ? '' : b.dataset.k; render(); },
@@ -2956,8 +3040,8 @@ const ACTIONS = {
   'cx-so': (b) => { ui.cxSo = b.dataset.v; render(); },
   'cx-csv': exportConectCSV,
   'cx-nao': async (b) => {
-    const c = S.config.comodatos?.lista.find((x) => x.id === b.dataset.id); if (!c) return;
-    const desc = `Cooler não conecta (Sensify) — série ${c.serie || '?'}, comodato ${c.id}. Bluetooth ativo? Etiqueta com "I"/"J"? Gravar vídeo da tentativa e acionar o suporte Sensify.`;
+    const c = coolersKPI().lista.find((x) => x.id === b.dataset.id); if (!c) return;
+    const desc = `Cooler não conecta (Sensify) — ${c.serie ? 'etiqueta/série ' + c.serie : ''}${c.ref ? ', ' + c.ref : ''}. Bluetooth ativo? Etiqueta com "I"/"J"? Gravar vídeo da tentativa e acionar o suporte Sensify.`;
     if (!confirm(`Criar pendência no PDV ${c.cliente}?\n\n${desc}`)) return;
     await save('pendencias', { id: uid(), codigo: c.cliente, nomePdv: nomeCli(cliente(c.cliente)) || c.nome, descricao: desc, criada: today(), visitaId: '', agendaId: '', colabId: rnDoSetor(c.setor)?.id || '', tipo: '', resolvida: false, resolvidaEm: null, fotos: [], fotosRes: [] });
     toast('Pendência criada em Pendências');
@@ -3017,6 +3101,7 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
   if (t.id === 'prospfile' && t.files[0]) { importProspects(t.files[0]); t.value = ''; return; }
   if (t.id === 'comodfile' && t.files[0]) { importComodatos(t.files[0]); t.value = ''; return; }
+  if (t.id === 'planfile' && t.files[0]) { importPlanCoolers(t.files[0]); t.value = ''; return; }
   if (t.dataset.cx) {
     const id = `cx|${t.dataset.cx}|${t.dataset.mes}`, n = S.notas.find((x) => x.id === id) || { id };
     n.ok = t.checked; n.em = today(); await save('notas', n); toast(t.checked ? 'Conexão marcada ✓' : 'Conexão desmarcada'); render(); return;
