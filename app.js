@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '27';
+const APP_VERSION = '28';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2428,9 +2428,34 @@ const prospLinhas = () => S.config.prospects?.linhas || [];
 function triDe(d) { const y = +d.slice(0, 4), q = Math.floor((+d.slice(5, 7) - 1) / 3); return { de: iso(new Date(y, q * 3, 1)), ate: iso(new Date(y, q * 3 + 3, 0)), nome: `${q + 1}º tri ${y}` }; }
 function rnDoSetorNum(setor) { const n = Number(setor); return n ? S.colaboradores.find((c) => c.tipo === 'RN' && c.setor && Number(c.setor) === n && c.ativo !== false) || null : null; }
 const rnProsp = (l) => rnDoSetorNum(l.setor)?.nome || `Setor ${l.setor || '?'}`;
+/* Prospect que o BI ainda não validou, mas já aparece cadastrado na base de clientes:
+   mesmo nome (ou um contém o outro) ou mesmo telefone, cadastrado a partir da 1ª visita do prospect. */
+let _cliProsp = { ver: '', map: new Map() };
+function cliDoProsp(key) {
+  const ver = `${S.config.baseImportada?.em}|${S.config.prospects?.em}`;
+  if (_cliProsp.ver !== ver) {
+    const map = new Map(), L = prospLinhas(), pri = {};
+    for (const l of L) if (!pri[l.key] || l.data < pri[l.key].data) pri[l.key] = l;
+    const dig = (t) => String(t || '').replace(/\D/g, '');
+    for (const [k, l] of Object.entries(pri)) {
+      const nm = norm(l.nome), tel = dig(l.tel).slice(-8), desde = addDays(l.data, -7);
+      const c = S.clientes.find((c) => {
+        if (brToIso(c.dataCadastro) < desde) return false;
+        const f = norm(c.fantasia), r = norm(c.razao);
+        const nomeOk = nm.length >= 5 && (f === nm || r === nm || (f.length >= 6 && (f.includes(nm) || nm.includes(f))));
+        const telOk = tel.length === 8 && dig(c.telefone).includes(tel);
+        return nomeOk || telOk;
+      });
+      if (c) map.set(k, c);
+    }
+    _cliProsp = { ver, map };
+  }
+  return _cliProsp.map.get(key) || null;
+}
 function stProsp(l) {
   if (l.compEf) return ['comprador', 'Comprou ✓'];
   if (l.cadEf) return ['cadastrado', 'Cadastro efetivo'];
+  { const c = cliDoProsp(l.key); if (c) return String(c.ultimaCompra || '').trim() ? ['basecomp', 'Comprou · não validado no BI'] : ['base', 'Cadastro feito · não validado no BI']; }
   if (norm(l.cadastrado) === 'sim') return ['validar', 'RN cadastrou · validar documento'];
   if (l.cadastrado) return ['respondido', 'Não cadastrou'];
   return l.data < today() ? ['semresp', 'RN não respondeu'] : ['aguardando', l.data === today() ? 'Hoje' : 'Planejado'];
@@ -2454,6 +2479,7 @@ function viewProspect() {
   const LT = L.filter((l) => l.data >= T.de && l.data <= T.ate);
   const porKey = {};
   for (const l of LT) { const k = porKey[l.key] = porKey[l.key] || { key: l.key, nome: l.nome, end: l.end, setor: l.setor, visitas: [], resp: false, cad: false, comp: false }; k.visitas.push(l); if (l.cadastrado) k.resp = true; if (l.cadEf) k.cad = true; else if (norm(l.cadastrado) === 'sim') k.validar = true; if (l.compEf) k.comp = true; }
+  for (const u of Object.values(porKey)) if (!u.cad) { u.cli = cliDoProsp(u.key); if (u.cli) { u.base = true; u.baseComp = !!String(u.cli.ultimaCompra || '').trim(); } }
   const U = Object.values(porKey), nU = U.length, comp = U.filter((u) => u.comp).length, cad = U.filter((u) => u.cad).length, resp = U.filter((u) => u.resp).length;
   const meta = Number(cfg().metaProspect) || 8, real = nU ? comp / nU : 0, ating = meta ? real / (meta / 100) : 0;
   const precisa = Math.max(0, Math.ceil((meta / 100) * nU) - comp);
@@ -2487,7 +2513,7 @@ function viewProspect() {
     .sort((a, b) => a.nm.startsWith('Setor') - b.nm.startsWith('Setor') || b.unicos - a.unicos);
 
   // ---- cadastrados: acompanhar até o pedido entregue ----
-  const cads = U.filter((u) => u.cad || u.validar).map((u) => {
+  const cads = U.filter((u) => u.cad || u.validar || u.base).map((u) => {
     const vc = u.visitas.find((v) => v.cadEf) || u.visitas.find((v) => norm(v.cadastrado) === 'sim') || u.visitas[0];
     const n = S.notas.find((x) => x.id === `prc|${u.key}`) || {};
     const pedidoBI = u.comp;
@@ -2497,10 +2523,13 @@ function viewProspect() {
       <header><h3>✅ Prospects cadastrados</h3><small class="muted" style="margin-left:auto">${cads.filter((c) => c.pedido).length} de ${cads.length} com pedido entregue</small></header>
       ${cads.map(({ u, vc, n, visita, pedido, pedidoBI }) => `<div class="cadp ${pedido ? 'ok' : ''}">
         <div class="cadp-t"><b>${esc(u.nome)}</b>
-          <small>${esc(rnProsp(vc))} · ${u.cad ? `cadastro efetivo${vc.unbpdv ? ' ' + esc(vc.unbpdv) : ''}${vc.dataInc ? ' em ' + fmtBR(vc.dataInc) : ''}` : '<b class="warnc">RN disse que cadastrou · validar documento</b>'}${vc.tel ? ` · 📞 <a href="tel:${esc(vc.tel.replace(/\D/g, ''))}">${esc(vc.tel)}</a>` : ''}</small></div>
+          <small>${esc(rnProsp(vc))} · ${u.cad ? `cadastro efetivo${vc.unbpdv ? ' ' + esc(vc.unbpdv) : ''}${vc.dataInc ? ' em ' + fmtBR(vc.dataInc) : ''}`
+            : u.base ? `<b class="basec">Cadastro feito · não validado no BI</b> · base: <a href="#" data-act="pdv-detail" data-cod="${esc(u.cli.id)}">${esc(u.cli.id)}</a> em ${esc(u.cli.dataCadastro)}${u.baseComp ? ` · <b class="okc">comprou ${esc(String(u.cli.ultimaCompra).slice(0, 5))} (base)</b>` : ' · ainda sem compra'}`
+            : '<b class="warnc">RN disse que cadastrou · validar documento</b>'}${vc.tel ? ` · 📞 <a href="tel:${esc(vc.tel.replace(/\D/g, ''))}">${esc(vc.tel)}</a>` : ''}</small></div>
         <div class="pacoes">
           <label><input type="checkbox" data-prc="${esc(u.key)}" data-campo="visita" ${visita ? 'checked' : ''}><span>Visita${n.visitaEm ? ' ' + fmtBR(n.visitaEm) : ''}</span></label>
           <label><input type="checkbox" data-prc="${esc(u.key)}" data-campo="pedido" ${pedido ? 'checked' : ''} ${pedidoBI ? 'disabled' : ''}><span>Pedido entregue${pedidoBI ? ' (BI)' : n.pedidoEm ? ' ' + fmtBR(n.pedidoEm) : ''}</span></label>
+          ${!u.cad && (u.base || u.validar) ? '<span class="pst validar" title="O KPI só conta depois que o BI valida o cadastro (documento certo na tarefa)">não validado no BI</span>' : ''}
         </div></div>`).join('')}
       <span class="hint">Só conta no KPI com cadastro efetivo e 1ª compra entregue no trimestre. "Pedido entregue" marca sozinho quando o BI trouxer o comprador.</span>
     </section>` : '';
@@ -2511,9 +2540,11 @@ function viewProspect() {
       <div class="k12">
         <div class="k12-big"><b class="${real * 100 >= meta ? 'okc' : 'late'}">${(real * 100).toFixed(1).replace('.', ',')}%</b><span>${comp} comprador(es) ÷ ${nU} prospects únicos planejados</span>
           <small>Meta ${meta}% · atingimento ${Math.round(ating * 100)}%${precisa ? ` · faltam <b>${precisa}</b> comprador(es)` : ' · meta batida ✓'}</small></div>
-        <div class="funil">${barra(nU, 'Planejados')}${barra(resp, 'Respondidos')}${barra(cad, 'Cadastro efetivo')}${barra(comp, 'Compradores')}</div>
+        <div class="funil">${barra(nU, 'Planejados')}${barra(resp, 'Respondidos')}${barra(cad, 'Cadastro efetivo')}${barra(comp, 'Compradores')}
+          ${U.filter((u) => u.base).length ? `<small class="hint">+ ${U.filter((u) => u.base).length} cadastro(s) feito(s) na base, não validado(s) no BI${U.filter((u) => u.baseComp).length ? ` (${U.filter((u) => u.baseComp).length} já com compra)` : ''}</small>` : ''}</div>
       </div>
-      ${U.filter((u) => u.validar && !u.cad).length ? `<div class="banner">⚠️ ${U.filter((u) => u.validar && !u.cad).length} prospect(s) que o RN disse ter cadastrado mas não aparecem como cadastro efetivo: ${esc(U.filter((u) => u.validar && !u.cad).map((u) => u.nome).join(', '))}. Confira o documento (CNPJ/CPF) na tarefa.</div>` : ''}
+      ${U.filter((u) => u.base).length ? `<div class="banner info">🔎 ${U.filter((u) => u.base).length} prospect(s) com cadastro feito na base de clientes, mas ainda não validado no BI: ${esc(U.filter((u) => u.base).map((u) => `${u.nome} (${u.cli.id})`).join(', '))}. Confira se o documento da tarefa bate com o cadastro.</div>` : ''}
+      ${U.filter((u) => u.validar && !u.cad && !u.base).length ? `<div class="banner">⚠️ ${U.filter((u) => u.validar && !u.cad && !u.base).length} prospect(s) que o RN disse ter cadastrado mas não aparecem nem no BI nem na base: ${esc(U.filter((u) => u.validar && !u.cad && !u.base).map((u) => u.nome).join(', '))}. Confira o cadastro e o documento (CNPJ/CPF) na tarefa.</div>` : ''}
       <span class="hint">Conta só prospect cadastrado (documento certo na tarefa) com 1ª compra entregue no trimestre. Base: ${esc(P.arquivo)} · importada ${new Date(P.em).toLocaleDateString('pt-BR')}.</span>
     </section>
 
@@ -2537,7 +2568,7 @@ function viewProspect() {
 
     <details class="card"><summary><b>Todos os prospects do ${T.nome} (${nU})</b></summary>
       <div class="list">${U.sort((a, b) => (b.comp - a.comp) || (b.cad - a.cad) || (b.resp - a.resp) || a.nome.localeCompare(b.nome)).map((u) => { const ult = u.visitas.sort((a, b) => b.data.localeCompare(a.data))[0], [cls, txt] = stProsp(ult);
-        return `<div class="item"><span class="main"><b>${esc(u.nome)}</b><small>${esc(rnDoSetorNum(u.setor)?.nome || 'Setor ' + u.setor)} · ${u.visitas.length} tentativa(s) · última ${fmtBR(ult.data)}${ult.resposta ? ' · ' + esc(ult.resposta) : ''}</small></span><span class="pst ${u.comp ? 'comprador' : u.cad ? 'cadastrado' : u.validar ? 'validar' : cls}">${u.comp ? 'Comprou ✓' : u.cad ? 'Cadastro efetivo' : u.validar ? 'Validar documento' : txt}</span></div>`; }).join('')}</div>
+        return `<div class="item"><span class="main"><b>${esc(u.nome)}</b><small>${esc(rnDoSetorNum(u.setor)?.nome || 'Setor ' + u.setor)} · ${u.visitas.length} tentativa(s) · última ${fmtBR(ult.data)}${ult.resposta ? ' · ' + esc(ult.resposta) : ''}</small></span><span class="pst ${u.comp ? 'comprador' : u.cad ? 'cadastrado' : u.base ? 'base' : u.validar ? 'validar' : cls}">${u.comp ? 'Comprou ✓' : u.cad ? 'Cadastro efetivo' : u.base ? (u.baseComp ? 'Comprou · não validado no BI' : 'Cadastro feito · não validado no BI') : u.validar ? 'Validar documento' : txt}</span></div>`; }).join('')}</div>
     </details>
     <div><button data-act="prosp-import">Atualizar prospects (.xlsx)</button>${input}</div>`;
 }

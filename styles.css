@@ -543,3 +543,11 @@ details.card > summary { cursor: pointer; }
 .card.filtros .vdefil { margin: 0; }
 .vdefil button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .cob.cli th small { font-weight: 400; text-transform: none; }
+
+/* ===== v28: cadastro feito na base, não validado no BI ===== */
+.basec { color: var(--rn); }
+.prosp.base, .prosp.basecomp { --c: var(--rn); }
+.pst.base { background: var(--rn-soft); color: var(--rn); }
+.pst.basecomp { background: var(--ok-soft); color: var(--ok); }
+.banner.info { background: var(--rn-soft); color: var(--rn); }
+.cadp .pst { justify-self: start; }
