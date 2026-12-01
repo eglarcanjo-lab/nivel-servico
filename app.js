@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '30';
+const APP_VERSION = '31';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2742,6 +2742,10 @@ function viewConect() {
     const desde = cfg().conectDesde || '2025-09-01', ets = K.lista.map((c) => String(c.serie).replace(/\D/g, ''));
     foraBI = S.config.comodatos.lista.filter((c) => c.emissao >= desde && c.saldo < 0 && !c.recolha && !ets.some((e) => { const s = String(c.serie || '').replace(/\D/g, '').replace(/^0+/, ''); return s.length >= 4 && (e === String(c.serie).replace(/\D/g, '') || e.endsWith(s)); }));
   }
+  // dia de visita do comodato: rota do relatório, ou o dia do VDE na base de clientes
+  const diaComod = (c) => { const r = String(c.rota || '').toUpperCase().slice(0, 3); return r ? [r] : (cliente(c.cliente)?.diaVisita || '').split('/').filter(Boolean); };
+  const foraLista = foraBI.filter((c) => (!fDia || diaComod(c).includes(fDia)) && (!fRN || grupoC(c).key === fRN))
+    .sort((a, b) => diaComod(b).includes(hojeDia) - diaComod(a).includes(hojeDia) || a.setor.localeCompare(b.setor) || b.emissao.localeCompare(a.emissao));
 
   const item = (c) => {
     const cli = cliente(c.cliente), hj = visitaHoje(c), ok = conectou(c, mesAtual.k), okBI = conectouBI(c, mesAtual.k);
@@ -2789,9 +2793,11 @@ function viewConect() {
     </section>
     <h2 class="sec">Coolers · ${mesAtual.n} (${lista.length})</h2>
     ${lista.length ? `<div class="plist">${lista.map(item).join('')}</div>` : '<div class="empty">Nada por aqui.</div>'}
-    ${foraBI.length ? `<details class="card"><summary><b>Freezers em comodato desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} que não estão no planificador (${foraBI.length})</b></summary>
-      <span class="hint">Não aparecem no BI como equipamento com conectividade (ou o export filtrou o ano). Vale confirmar se têm controlador Sensify.</span>
-      <div class="list">${foraBI.sort((a, b) => b.emissao.localeCompare(a.emissao)).map((c) => `<button class="item" data-act="pdv-detail" data-cod="${esc(c.cliente)}"><span class="main"><b>${esc(nomeCli(cliente(c.cliente)) || c.nome)}</b><small>${esc(c.cliente)} · setor ${esc(c.setor)} · ${esc(c.descricao)} · série ${esc(c.serie || '—')} · emitido ${fmtBR(c.emissao)}/${c.emissao.slice(2, 4)}</small></span></button>`).join('')}</div></details>` : ''}`;
+    ${foraBI.length ? `<details class="card" ${ui.cxForaAberto ? 'open' : ''} data-toggle="cxForaAberto"><summary><b>Freezers em comodato desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} que não estão no planificador (${foraLista.length}${foraLista.length !== foraBI.length ? ` de ${foraBI.length}` : ''})</b>${foraLista.filter((c) => diaComod(c).includes(hojeDia)).length ? ` <span class="pst aguardando">${foraLista.filter((c) => diaComod(c).includes(hojeDia)).length} com visita hoje</span>` : ''}</summary>
+      <span class="hint">Não aparecem no BI como equipamento com conectividade (ou o export filtrou o ano). Vale confirmar se têm controlador Sensify. Os filtros de RN e dia da visita acima valem aqui também.</span>
+      <div class="list">${foraLista.map((c) => { const dias = diaComod(c), hj = dias.includes(hojeDia);
+        return `<button class="item" data-act="pdv-detail" data-cod="${esc(c.cliente)}"><span class="main"><b>${esc(nomeCli(cliente(c.cliente)) || c.nome)}</b><small>${esc(c.cliente)} · ${esc(grupoC(c).nome)} (setor ${esc(c.setor)}) · ${esc(c.descricao)} · série ${esc(c.serie || '—')} · emitido ${fmtBR(c.emissao)}/${c.emissao.slice(2, 4)}</small>
+          ${dias.length ? `<small class="vde ${hj ? 'junto' : ''}">🚚 rota ${esc(dias.join('/'))}${hj ? ' · visita hoje' : ''}</small>` : ''}</span></button>`; }).join('') || '<span class="hint">Nenhum com esses filtros.</span>'}</div></details>` : ''}`;
 }
 
 async function exportConectCSV() {
@@ -3147,6 +3153,8 @@ document.addEventListener('change', async (e) => {
   if (t.dataset.cfg) { S.config[t.dataset.cfg] = Number(t.value) || 0; S.config.listasEm = new Date().toISOString(); await saveConfig(); agendarSync(); toast('Regra salva'); }
 });
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+// <details data-toggle="chave"> lembra se estava aberto entre redesenhos da tela
+document.addEventListener('toggle', (e) => { const k = e.target?.dataset?.toggle; if (k) ui[k] = e.target.open; }, true);
 
 function netStatus() {
   const n = $('#net'); n.classList.toggle('off', !navigator.onLine);
