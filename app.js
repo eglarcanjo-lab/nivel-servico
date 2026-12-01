@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '26';
+const APP_VERSION = '27';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2557,77 +2557,87 @@ const visitado = (cod) => S.visitas.some((v) => v.codigo === cod);
 function viewClientes() {
   const abas = (t) => `<div class="tabs" role="tablist">
       <button class="${t === 'prosp' ? 'on' : ''}" data-act="cli-tab" data-t="prosp">🎯 Prospect (KPI 12)</button>
-      <button class="${t === 'sem' ? 'on' : ''}" data-act="cli-tab" data-t="sem">Sem compra</button>
-      <button class="${t === 'novos' ? 'on' : ''}" data-act="cli-tab" data-t="novos">Novos cadastros</button></div>`;
+      <button class="${t === 'cad' ? 'on' : ''}" data-act="cli-tab" data-t="cad">Cadastros</button></div>`;
   if (!ui.cliTab || ui.cliTab === 'prosp') return abas('prosp') + viewProspect();
-  if (!S.clientes.length) return abas(ui.cliTab) + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
+  if (!S.clientes.length) return abas('cad') + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
   const temData = S.clientes.some((c) => c.dataCadastro);
-  const mes = ui.cliMes || today().slice(0, 7);
-  const [y, m] = mes.split('-').map(Number);
-  const nomeMes = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (x) => x.toUpperCase());
+  // novos cadastros: trimestre (out–nov–dez no 4º tri); sem compra: geral
+  const T = triDe(ui.cliTri || today());
   const semCompra = S.clientes.filter((c) => !String(c.ultimaCompra || '').trim());
-  const novos = S.clientes.filter((c) => brToIso(c.dataCadastro).startsWith(mes));
-  const tab = ui.cliTab === 'novos' ? 'novos' : 'sem';
-  const base = tab === 'novos' ? novos : semCompra;
+  const novos = S.clientes.filter((c) => { const d = brToIso(c.dataCadastro); return d >= T.de && d <= T.ate; });
+  const comprou = (c) => !!String(c.ultimaCompra || '').trim();
+  const meses = [0, 1, 2].map((i) => { const x = new Date(+T.de.slice(0, 4), +T.de.slice(5, 7) - 1 + i, 1); return { k: iso(x).slice(0, 7), n: x.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') }; });
 
   // contagem por RN
   const grupos = {};
-  const add = (c, campo) => { const g = grupoRN(c); const x = grupos[g.key] = grupos[g.key] || { ...g, sem: 0, novos: 0, novosCompra: 0, novosVisit: 0 }; x[campo]++; return x; };
-  for (const c of semCompra) add(c, 'sem');
-  for (const c of novos) { const x = add(c, 'novos'); if (String(c.ultimaCompra || '').trim()) x.novosCompra++; if (visitado(c.id)) x.novosVisit++; }
+  const add = (c) => { const g = grupoRN(c); return (grupos[g.key] = grupos[g.key] || { ...g, sem: 0, novos: 0, novosCompra: 0, novosVisit: 0 }); };
+  for (const c of semCompra) add(c).sem++;
+  for (const c of novos) { const x = add(c); x.novos++; if (comprou(c)) x.novosCompra++; if (visitado(c.id)) x.novosVisit++; }
   const linhas = Object.values(grupos).sort((a, b) => (a.key.startsWith('set:') - b.key.startsWith('set:')) || a.nome.localeCompare(b.nome) || a.setor.localeCompare(b.setor));
+  const totNovosCompra = novos.filter(comprou).length, totNovosVisit = novos.filter((c) => visitado(c.id)).length;
+
+  // lista (embaixo): qual lista + filtros por RN e por dia do VDE
+  const qual = ui.cliLista === 'novos' ? 'novos' : 'sem';
+  const base = qual === 'novos' ? novos : semCompra;
   const filtro = ui.cliRN && grupos[ui.cliRN] ? ui.cliRN : '';
-  const q = norm(ui.cliBusca);
   const diaHoje = DIA_VDE[dow(today())];
   const fv = ui.cliVde === 'hoje' ? diaHoje : ui.cliVde || '';
+  const q = norm(ui.cliBusca);
   const lista = base.filter((c) => (!filtro || grupoRN(c).key === filtro) && (!fv || (c.diaVisita || '').split('/').includes(fv)) && (!q || norm(`${c.id} ${c.fantasia} ${c.razao} ${c.bairro} ${c.cidade}`).includes(q)))
     .sort((a, b) => brToIso(b.dataCadastro).localeCompare(brToIso(a.dataCadastro)) || nomeCli(a).localeCompare(nomeCli(b)));
-  const totNovosCompra = novos.filter((c) => String(c.ultimaCompra || '').trim()).length, totNovosVisit = novos.filter((c) => visitado(c.id)).length;
+  // RNs que aparecem na lista escolhida (para o filtro de baixo)
+  const rnsLista = linhas.filter((g) => (qual === 'novos' ? g.novos : g.sem) > 0);
+  const temSemRN = rnsLista.some((g) => g.key.startsWith('set:'));
 
-  return `${abas(tab)}
-    ${!temData ? '<div class="banner">Reimporte o CSV da base de clientes (Cadastros → Importar CSV da base) para trazer a <b>data de cadastro</b>. Só precisa uma vez.</div>' : ''}
-    ${tab === 'novos' ? `<div class="prod-head card" style="margin-bottom:12px"><button class="icon sm" data-act="cli-mes" data-d="-1" aria-label="Mês anterior">‹</button><b class="prod-mes">${nomeMes}</b><button class="icon sm" data-act="cli-mes" data-d="1" aria-label="Próximo mês">›</button></div>` : ''}
+  return `${abas('cad')}
+    ${!temData ? '<div class="banner">Reimporte o CSV da base de clientes (Cadastros → Importações) para trazer a <b>data de cadastro</b>. Só precisa uma vez.</div>' : ''}
     <div class="kpis">
-      ${tab === 'novos'
-        ? `<div class="kpi"><b>${novos.length}</b><span>novos cadastros</span><small>${nomeMes}</small></div>
-           <div class="kpi"><b>${totNovosCompra}</b><span>já compraram</span><small>${novos.length ? pctTxt(totNovosCompra / novos.length) : '—'}</small></div>
-           <div class="kpi"><b>${novos.length - totNovosCompra}</b><span>ainda sem compra</span></div>
-           <div class="kpi"><b>${totNovosVisit}</b><span>visitados por mim</span><small>${novos.length ? pctTxt(totNovosVisit / novos.length) : '—'}</small></div>`
-        : `<div class="kpi"><b>${semCompra.length}</b><span>PDVs ativos sem compra</span><small>de ${S.clientes.length} ativos</small></div>
-           <div class="kpi"><b>${semCompra.filter((c) => rnDoSetor(c.setor)).length}</b><span>em setores de RN</span></div>
-           <div class="kpi"><b>${semCompra.filter((c) => visitado(c.id)).length}</b><span>já visitados por mim</span></div>
-           <div class="kpi"><b>${semCompra.filter((c) => brToIso(c.dataCadastro) >= addDays(today(), -30)).length}</b><span>cadastrados nos últimos 30 dias</span></div>`}
+      <div class="kpi"><b>${semCompra.length}</b><span>sem compra (geral)</span><small>de ${S.clientes.length} ativos</small></div>
+      <div class="kpi"><b>${novos.length}</b><span>novos cadastros · ${T.nome}</span><small>${meses.map((m) => `${m.n} ${S.clientes.filter((c) => brToIso(c.dataCadastro).startsWith(m.k)).length}`).join(' · ')}</small></div>
+      <div class="kpi"><b>${totNovosCompra}</b><span>novos que já compraram</span><small>${novos.length ? pctTxt(totNovosCompra / novos.length) : '—'} dos novos</small></div>
+      <div class="kpi"><b>${totNovosVisit}</b><span>novos visitados por mim</span><small>${novos.length ? pctTxt(totNovosVisit / novos.length) : '—'} dos novos</small></div>
     </div>
     <section class="card">
-      <header><h3>Por RN</h3>${filtro ? '<button class="sm" data-act="cli-rn" data-k="">Ver todos</button>' : ''}</header>
-      <div class="tbl"><table class="cob cli"><thead><tr><th>RN</th><th>Sem compra</th><th>Novos</th><th>c/ compra</th><th>Visitados</th></tr></thead>
+      <header><h3>Por RN</h3>
+        <span class="tri-nav"><button class="icon sm" data-act="cli-tri" data-d="-3" aria-label="Trimestre anterior">‹</button><b>${T.nome}</b><button class="icon sm" data-act="cli-tri" data-d="3" aria-label="Próximo trimestre">›</button></span></header>
+      <div class="tbl"><table class="cob cli"><thead><tr><th>RN</th><th>Sem compra<br><small>geral</small></th><th>Novos<br><small>tri</small></th><th>Novos c/ compra</th><th>Novos visitados</th></tr></thead>
       <tbody>${linhas.map((g) => `<tr class="${filtro === g.key ? 'sel' : ''} tap" data-act="cli-rn" data-k="${esc(g.key)}"><td>${esc(g.nome)}<small class="muted"> ${esc(g.setor)}</small></td><td><b>${g.sem}</b></td><td><b>${g.novos}</b></td><td>${g.novos ? g.novosCompra : '—'}</td><td>${g.novos ? g.novosVisit : '—'}</td></tr>`).join('')}
       <tr class="tot"><td>Total</td><td><b>${semCompra.length}</b></td><td><b>${novos.length}</b></td><td>${totNovosCompra}</td><td>${totNovosVisit}</td></tr></tbody></table></div>
-      <span class="hint">"Novos" = cadastrados em ${esc(nomeMes)}; "c/ compra" e "Visitados" são desses novos.</span>
-      <span class="hint">Toque numa linha para filtrar a lista. O RN vem do setor VDE cadastrado em Cadastros → RNs.</span>
+      <span class="hint">Sem compra = todos os ativos sem última compra. Novos = data de cadastro no ${T.nome} (${fmtBR(T.de)} a ${fmtBR(T.ate)}). Toque numa linha para filtrar a lista.</span>
     </section>
-    <div class="toolbar">
-      <input class="search" type="search" placeholder="Buscar PDV…" value="${esc(ui.cliBusca)}" data-input="cliBusca">
-      <div class="tb-actions"><button data-act="cli-csv">Exportar lista</button></div>
-    </div>
-    <div class="chips vdefil"><span class="hint">🚚 Dia do VDE:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cliVde || '') === v ? 'on' : ''}" data-act="cli-vde" data-v="${v}">${t}</button>`).join('')}</div>
-    <h2 class="sec">${tab === 'novos' ? 'Novos cadastros' : 'PDVs sem compra'}${filtro ? ' · ' + esc(grupos[filtro].nome) : ''}${fv ? ' · VDE ' + fv : ''} (${lista.length})</h2>
-    ${lista.length ? `<div class="list">${lista.map((c) => { const g = grupoRN(c), dc = brToIso(c.dataCadastro), comprou = String(c.ultimaCompra || '').trim();
+
+    <section class="card filtros">
+      <div class="tabs" style="margin:0">
+        <button class="${qual === 'sem' ? 'on' : ''}" data-act="cli-lista" data-v="sem">Lista: sem compra (${semCompra.length})</button>
+        <button class="${qual === 'novos' ? 'on' : ''}" data-act="cli-lista" data-v="novos">Lista: novos do tri (${novos.length})</button></div>
+      <div class="chips vdefil"><span class="hint">👤 RN:</span>
+        <button class="sm ${!filtro ? 'on' : ''}" data-act="cli-rn" data-k="">Todos</button>
+        ${rnsLista.filter((g) => !g.key.startsWith('set:')).map((g) => `<button class="sm ${filtro === g.key ? 'on' : ''}" data-act="cli-rn" data-k="${esc(g.key)}">${esc(g.nome)} (${qual === 'novos' ? g.novos : g.sem})</button>`).join('')}
+        ${temSemRN ? rnsLista.filter((g) => g.key.startsWith('set:')).map((g) => `<button class="sm ${filtro === g.key ? 'on' : ''}" data-act="cli-rn" data-k="${esc(g.key)}">Sem RN ${esc(g.setor)} (${qual === 'novos' ? g.novos : g.sem})</button>`).join('') : ''}</div>
+      <div class="chips vdefil"><span class="hint">🚚 Dia do VDE:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cliVde || '') === v ? 'on' : ''}" data-act="cli-vde" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="toolbar" style="margin:0">
+        <input class="search" type="search" placeholder="Buscar PDV…" value="${esc(ui.cliBusca)}" data-input="cliBusca">
+        <div class="tb-actions"><button data-act="cli-csv">Exportar lista</button></div>
+      </div>
+    </section>
+    <h2 class="sec">${qual === 'novos' ? `Novos cadastros · ${T.nome}` : 'PDVs sem compra'}${filtro ? ' · ' + esc(grupos[filtro].nome === 'Sem RN' ? 'Sem RN ' + grupos[filtro].setor : grupos[filtro].nome) : ''}${fv ? ' · VDE ' + fv : ''} (${lista.length})</h2>
+    ${lista.length ? `<div class="list">${lista.map((c) => { const g = grupoRN(c), dc = brToIso(c.dataCadastro), vh = (c.diaVisita || '').split('/').includes(diaHoje);
         return `<button class="item" data-act="pdv-detail" data-cod="${esc(c.id)}"><span class="main"><b>${esc(nomeCli(c))}</b>
           <small>${esc(c.id)} · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(g.nome)}${g.nome === 'Sem RN' ? ' (setor ' + esc(g.setor) + ')' : ''}</small>
-          <small>cadastro ${dc ? fmtBR(dc) + '/' + dc.slice(2, 4) : '—'}${tab === 'novos' ? (comprou ? ` · comprou ${esc(c.ultimaCompra.slice(0, 5))}` : ' · <b class="late">sem compra</b>') : (dc ? ` · há ${diasEntre(dc, today())} dia(s)` : '')}${vdeDias(c.id) && !(c.diaVisita || '').split('/').includes(diaHoje) ? ' · 🚚 VDE ' + esc(vdeDias(c.id)) : ''}</small>
-          ${(c.diaVisita || '').split('/').includes(diaHoje) ? '<small class="vde junto">🚚 VDE visita hoje</small>' : ''}</span>
+          <small>cadastro ${dc ? fmtBR(dc) + '/' + dc.slice(2, 4) : '—'}${comprou(c) ? ` · comprou ${esc(c.ultimaCompra.slice(0, 5))}` : ' · <b class="late">sem compra</b>'}${qual === 'sem' && dc ? ` · há ${diasEntre(dc, today())} dia(s)` : ''}${vdeDias(c.id) && !vh ? ' · 🚚 VDE ' + esc(vdeDias(c.id)) : ''}</small>
+          ${vh ? '<small class="vde junto">🚚 VDE visita hoje</small>' : ''}</span>
           <span class="icons">${visitado(c.id) ? '✓ visitado' : ''}${pendAbertas(c.id).length ? ' ⚠️' : ''}</span></button>`; }).join('')}</div>`
       : '<div class="empty">Nada por aqui.</div>'}`;
 }
 async function exportClientesCSV() {
-  const tab = ui.cliTab === 'novos' ? 'novos' : 'sem', mes = ui.cliMes || today().slice(0, 7);
-  const base = tab === 'novos' ? S.clientes.filter((c) => brToIso(c.dataCadastro).startsWith(mes)) : S.clientes.filter((c) => !String(c.ultimaCompra || '').trim());
-  const lst = base.filter((c) => !ui.cliRN || grupoRN(c).key === ui.cliRN);
+  const T = triDe(ui.cliTri || today()), qual = ui.cliLista === 'novos' ? 'novos' : 'sem';
+  const base = qual === 'novos' ? S.clientes.filter((c) => { const d = brToIso(c.dataCadastro); return d >= T.de && d <= T.ate; }) : S.clientes.filter((c) => !String(c.ultimaCompra || '').trim());
+  const fv = ui.cliVde === 'hoje' ? DIA_VDE[dow(today())] : ui.cliVde || '';
+  const lst = base.filter((c) => (!ui.cliRN || grupoRN(c).key === ui.cliRN) && (!fv || (c.diaVisita || '').split('/').includes(fv)));
   const rows = [['Cód. PDV', 'Nome do PDV', 'Razão social', 'Bairro', 'Cidade', 'Setor VDE', 'RN', 'Dia de visita VDE', 'Data de cadastro', 'Última compra', 'Visitado por mim', 'Telefone']];
   for (const c of lst) rows.push([c.id, nomeCli(c), c.razao, c.bairro, c.cidade, c.setor, grupoRN(c).nome, vdeDias(c.id), c.dataCadastro, c.ultimaCompra, visitado(c.id) ? 'Sim' : 'Não', c.telefone]);
   if (rows.length < 2) { toast('Nada para exportar'); return; }
-  await shareOrDownload(csvBlob(rows), tab === 'novos' ? `novos-cadastros_${mes}.csv` : `cadastros-sem-compra_${today()}.csv`);
+  await shareOrDownload(csvBlob(rows), qual === 'novos' ? `novos-cadastros_${T.de.slice(0, 7)}_tri.csv` : `cadastros-sem-compra_${today()}.csv`);
 }
 
 /* =========================================================================
@@ -2762,6 +2772,8 @@ const ACTIONS = {
   'spo-hoje': () => { ui.cliTab = 'prosp'; ui.prospDia = today(); if (route().name === 'clientes') render(); else location.hash = '#/clientes'; },
   'prosp-ir': (b) => { ui.cliTab = 'prosp'; ui.prospDia = b.dataset.d; location.hash = '#/clientes'; },
   'cli-rn': (b) => { ui.cliRN = ui.cliRN === b.dataset.k ? '' : b.dataset.k; render(); },
+  'cli-lista': (b) => { ui.cliLista = b.dataset.v; ui.cliRN = ''; render(); },
+  'cli-tri': (b) => { const x = parse((ui.cliTri || today()).slice(0, 8) + '01'); ui.cliTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
   'cli-mes': (b) => { const [y, m] = (ui.cliMes || today().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + Number(b.dataset.d), 1); ui.cliMes = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); },
   'cli-csv': exportClientesCSV,
   'nv-diag': diagNuvem,

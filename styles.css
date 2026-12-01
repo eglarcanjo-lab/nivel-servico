@@ -537,3 +537,9 @@ details.card > summary { cursor: pointer; }
 .cadp-t small a { color: var(--accent); }
 .cadp.ok .cadp-t b { color: var(--ok); }
 .pacoes input:disabled + span { opacity: .85; cursor: default; }
+
+/* ===== v27: aba Cadastros (SPO) ===== */
+.card.filtros { display: grid; gap: 10px; }
+.card.filtros .vdefil { margin: 0; }
+.vdefil button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.cob.cli th small { font-weight: 400; text-transform: none; }
