@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '28';
+const APP_VERSION = '29';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -116,6 +116,8 @@ const DEFAULT_CFG = {
   minOff: 5,      // RN OFF (setores 101 a 103): rota válida com AO MENOS N PDVs no dia
   minProm: 1,     // promotor: dia conta com ao menos N PDVs
   metaProspect: 8, // KPI 12: meta de % conversão prospect no trimestre
+  metaConect: 60,  // KPI 14: meta mensal de % coolers conectados
+  conectDesde: '2025-09-01', // freezers em comodato a partir desta emissão têm conectividade
   npsDims: ['Visita do RN', 'Disponibilidade de Produtos', 'Qualidade na Entrega'],
   materiais: ['Porta-cervejas', 'Porta-guardanapos', 'Avental', 'Cervegela', 'Bandô', 'Cardápio', 'Cartazete', 'Menu', 'Faixa', 'Jogo de mesa', 'Ombrelone', 'Brinde'],
 };
@@ -1493,6 +1495,8 @@ function viewCadastros() {
         <button class="primary" data-act="base-import">Importar</button><input type="file" id="basefile" accept=".csv" hidden></div>
       <div class="imp"><div><b>Prospects · KPI 12</b><small>XLSX do BI de Prospecção · ${S.config.prospects ? `${S.config.prospects.linhas.length} visitas · ${new Date(S.config.prospects.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
         <button class="primary" data-act="prosp-import">Importar</button><input type="file" id="prospfile" accept=".xlsx,.csv" hidden></div>
+      <div class="imp"><div><b>Comodatos · KPI 14</b><small>CSV do relatório de comodatos · ${S.config.comodatos ? `${S.config.comodatos.lista.length} freezers · ${new Date(S.config.comodatos.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
+        <button class="primary" data-act="comod-import">Importar</button><input type="file" id="comodfile" accept=".csv" hidden></div>
       <div class="imp"><div><b>Backup / lançamentos</b><small>Arquivo .json (backup do app ou resumo semanal que eu preparo)</small></div>
         <button data-act="import">Importar</button><input type="file" id="importfile" hidden></div>
       <span class="hint">${nuvemOk() ? 'Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.' : 'Cada importação fica neste aparelho.'}</span>
@@ -1517,6 +1521,8 @@ function viewCadastros() {
         <label>RN ROTA (setor 104+): rota válida com ao menos<input type="number" min="0" data-cfg="minRota" value="${esc(cfg().minRota)}"></label>
         <label>RN OFF (setores 101–103): rota válida com ao menos<input type="number" min="0" data-cfg="minOff" value="${esc(cfg().minOff)}"></label>
         <label>Meta KPI 12 · Conversão Prospect (%)<input type="number" min="0" step="0.5" data-cfg="metaProspect" value="${esc(cfg().metaProspect)}"></label>
+        <label>Meta KPI 14 · Coolers Conectados (% no mês)<input type="number" min="0" step="1" data-cfg="metaConect" value="${esc(cfg().metaConect)}"></label>
+        <label>Coolers com conectividade: comodatos emitidos desde<input type="date" data-cfgtxt="conectDesde" value="${esc(cfg().conectDesde)}"></label>
       </div>
       <span class="hint">Promotor: "Executado" só com 100% (todos os itens aplicáveis com Sim). % = itens Sim ÷ itens aplicáveis (N/A sai da conta).</span>
     </section>
@@ -2061,7 +2067,7 @@ function textoRel() {
    ========================================================================= */
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
-const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect'];
+const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde'];
 const nv = () => (S.config.nuvem = S.config.nuvem || {});
 const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
 const isoN = (x) => (x ? new Date(x).toISOString() : '');
@@ -2150,6 +2156,13 @@ async function baixar() {
     for (const row of rows) {
       desde = row.servidor_em;
       const at = isoN(row.atualizado);
+      if (row.store === 'base' && row.id === 'comodatos') {
+        if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.comodatos?.em || '')) {
+          S.config.comodatos = row.data; S.config.comodEnviadoEm = row.data.em; total++;
+          toast(`Comodatos atualizados pela nuvem (${row.data.lista.length} freezers)`);
+        }
+        continue;
+      }
       if (row.store === 'base' && row.id === 'prospects') {
         if (!row.deleted && Array.isArray(row.data?.linhas) && (row.data.em || '') > (S.config.prospects?.em || '')) {
           S.config.prospects = row.data; S.config.prospEnviadoEm = row.data.em; total++;
@@ -2212,6 +2225,13 @@ async function enviar() {
   if ((S.config.listasEm || '') > corte) rows.push({ store: 'config', id: 'listas', data: Object.fromEntries(LISTAS.map((k) => [k, S.config[k]])), deleted: false, atualizado: S.config.listasEm });
   for (let i = 0; i < rows.length; i += 400) {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 400)) });
+  }
+  // comodatos (KPI 14): uma linha só
+  const cm = S.config.comodatos;
+  if (cm?.em && S.config.comodEnviadoEm !== cm.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'comodatos', data: cm, deleted: false, atualizado: isoN(cm.em) }]) });
+    S.config.comodEnviadoEm = cm.em;
   }
   // prospects (KPI 12): uma linha só
   const pr = S.config.prospects;
@@ -2574,6 +2594,135 @@ function viewProspect() {
 }
 
 /* =========================================================================
+   SPO — KPI 14 Coolers Conectados (Sensify)
+   Base: relatório de comodatos → freezers emitidos desde a data de corte, ainda no PDV.
+   Conexão mensal marcada por cooler (o que o BI de Instalação mostra como "Sensify").
+   ========================================================================= */
+const COMOD_COLS = { cliente: 'cliente', nome: 'nome / razao', setor: 'codigo setor', rota: 'rota', nro: 'nro comodato', emissao: 'data emissao',
+  recolha: 'data recolha', operacao: 'data operacao', produto: 'codigo produto', descricao: 'descricao', serie: 'nro serie mercadoria', saldo: 'saldo',
+  tipo: 'tipo material', statusCli: 'status cliente', fabricacao: 'data fabricacao', auditoria: 'status auditoria' };
+const ehFreezer = (desc) => /REFRIG|COOLER|FREEZER|CERVEJEIRA|PC RET|EXPOSITOR/i.test(desc) && !/CAIXA TERMICA|MESA|GARRAFEIRA|GFA /i.test(desc);
+
+async function importComodatos(file) {
+  const b = await file.arrayBuffer(); let t;
+  try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+  const first = t.slice(0, t.indexOf('\n'));
+  const rows = parseCSV(t, first.split(';').length >= first.split(',').length ? ';' : ',');
+  const head = rows.shift().map((h) => norm(h));
+  const ix = Object.fromEntries(Object.entries(COMOD_COLS).map(([k, h]) => [k, head.indexOf(h)]));
+  if (ix.nro < 0 || ix.descricao < 0 || ix.cliente < 0) { alert('Arquivo não reconhecido: não achei "Nro Comodato", "Cliente" e "Descricao". Use o relatório de comodatos do sistema.'); return; }
+  const g = (r, k) => (ix[k] >= 0 ? String(r[ix[k]] ?? '').trim() : '');
+  const d0 = (s) => (/^00\/00\/0000$/.test(s) ? '' : brToIso(s));
+  const todos = rows.filter((r) => r.length > 5 && g(r, 'nro')).map((r) => ({
+    id: g(r, 'nro'), cliente: normCod(g(r, 'cliente')), nome: g(r, 'nome'), setor: g(r, 'setor'), rota: g(r, 'rota'), emissao: d0(g(r, 'emissao')),
+    recolha: d0(g(r, 'recolha')) || d0(g(r, 'operacao')), produto: g(r, 'produto'), descricao: g(r, 'descricao').replace(/,+\s*$/, '').replace(/,{2,}/g, ','),
+    serie: g(r, 'serie'), saldo: Number(g(r, 'saldo').replace(',', '.')) || 0, tipo: g(r, 'tipo'), statusCli: g(r, 'statusCli'), fabricacao: d0(g(r, 'fabricacao')), auditoria: g(r, 'auditoria') }));
+  const fr = todos.filter((c) => ehFreezer(c.descricao));
+  if (!fr.length) { alert('Nenhum refrigerador/freezer encontrado no arquivo.'); return; }
+  const desde = cfg().conectDesde || '2025-09-01';
+  const noCorte = fr.filter((c) => c.emissao >= desde), noPdv = noCorte.filter((c) => c.saldo < 0 && !c.recolha);
+  if (!confirm(`Comodatos: ${todos.length} no arquivo, ${fr.length} refrigeradores/freezers.\nEmitidos desde ${fmtBR(desde)}/${desde.slice(2, 4)}: ${noCorte.length} (${noPdv.length} ainda no PDV).\n\nImportar? Substitui a lista anterior; as marcações de conexão continuam.`)) return;
+  S.config.comodatos = { em: new Date().toISOString(), arquivo: file.name, lista: fr };
+  await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
+  render(); toast(`${fr.length} freezers em comodato importados`);
+}
+
+const mesesTri = (T) => [0, 1, 2].map((i) => { const x = new Date(+T.de.slice(0, 4), +T.de.slice(5, 7) - 1 + i, 1); return { k: iso(x).slice(0, 7), ini: iso(x), fim: iso(new Date(x.getFullYear(), x.getMonth() + 1, 0)), n: x.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') }; });
+const segOff = (cli) => /^AS\b/i.test(String(cliente(cli)?.segmento || '').trim());
+/* cooler conta no mês se já estava emitido até o fim do mês e não foi recolhido antes do início */
+const instaladoNoMes = (c, m) => c.emissao && c.emissao >= (cfg().conectDesde || '2025-09-01') && c.emissao <= m.fim && (!c.recolha || c.recolha >= m.ini) && (c.saldo < 0 || c.recolha);
+const conectou = (c, mk) => !!S.notas.find((n) => n.id === `cx|${c.id}|${mk}`)?.ok;
+
+function viewConect() {
+  const C = S.config.comodatos;
+  const input = '<input type="file" id="comodfile" accept=".csv" hidden>';
+  if (!C?.lista?.length) return `<section class="card"><header><h3>📶 KPI 14 · Coolers Conectados</h3></header>
+      <span class="hint">Importe o <b>relatório de comodatos</b> (CSV do sistema). O app separa os refrigeradores/freezers emitidos a partir de ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} que ainda estão no PDV — os que têm conectividade Sensify.</span>
+      <button class="primary" data-act="comod-import" style="justify-self:start">Importar comodatos (.csv)</button>${input}</section>`;
+  const T = triDe(ui.cxTri || today()), M = mesesTri(T);
+  const mesAtual = M.find((m) => m.k === (ui.cxMes || today().slice(0, 7))) || M.find((m) => m.k === today().slice(0, 7)) || M[M.length - 1];
+  const incluirOff = !!ui.cxOff;
+  const elegivel = (c) => incluirOff || !segOff(c.cliente);
+  const meta = Number(cfg().metaConect) || 60;
+  // KPI por mês do tri (ponderado no tri)
+  const porMes = M.map((m) => { const base = C.lista.filter((c) => instaladoNoMes(c, m) && elegivel(c)); const ok = base.filter((c) => conectou(c, m.k)).length; return { ...m, base: base.length, ok }; });
+  const totBase = porMes.reduce((n, m) => n + m.base, 0), totOk = porMes.reduce((n, m) => n + m.ok, 0);
+  const realTri = totBase ? totOk / totBase : 0;
+  const pm = porMes.find((m) => m.k === mesAtual.k);
+  const realMes = pm.base ? pm.ok / pm.base : 0, faltam = Math.max(0, Math.ceil((meta / 100) * pm.base) - pm.ok);
+  // lista do mês escolhido
+  const hojeDia = DIA_VDE[dow(today())];
+  const lista0 = C.lista.filter((c) => instaladoNoMes(c, mesAtual));
+  const grupoC = (c) => { const rn = rnDoSetor(c.setor); return rn ? { key: rn.id, nome: rn.nome } : { key: 'set:' + c.setor, nome: 'Sem RN' }; };
+  const grp = {};
+  for (const c of lista0.filter(elegivel)) { const gk = grupoC(c), x = grp[gk.key] = grp[gk.key] || { ...gk, setor: c.setor, base: 0, ok: 0 }; x.base++; if (conectou(c, mesAtual.k)) x.ok++; }
+  const linhas = Object.values(grp).sort((a, b) => a.key.startsWith('set:') - b.key.startsWith('set:') || a.nome.localeCompare(b.nome));
+  const fRN = ui.cxRN && grp[ui.cxRN] ? ui.cxRN : '', fDia = ui.cxDia === 'hoje' ? hojeDia : ui.cxDia || '', so = ui.cxSo || '';
+  const q = norm(ui.cxBusca);
+  const lista = lista0.filter((c) => (!fRN || grupoC(c).key === fRN) && (!fDia || (c.rota || '').toUpperCase().slice(0, 3) === fDia || (cliente(c.cliente)?.diaVisita || '').split('/').includes(fDia))
+    && (!so || (so === 'pend' ? !conectou(c, mesAtual.k) : conectou(c, mesAtual.k))) && (!q || norm(`${c.cliente} ${c.nome} ${nomeCli(cliente(c.cliente))} ${c.serie} ${c.id}`).includes(q)))
+    .sort((a, b) => conectou(a, mesAtual.k) - conectou(b, mesAtual.k) || ((b.rota || '').slice(0, 3) === hojeDia) - ((a.rota || '').slice(0, 3) === hojeDia) || a.setor.localeCompare(b.setor) || a.nome.localeCompare(b.nome));
+  const pct = (a, b) => (b ? (a / b * 100).toFixed(0) + '%' : '—');
+
+  const item = (c) => {
+    const cli = cliente(c.cliente), off = segOff(c.cliente), dia = (c.rota || '').toUpperCase().slice(0, 3), hj = dia === hojeDia;
+    return `<div class="prosp cx ${conectou(c, mesAtual.k) ? 'comprador' : hj ? 'aguardando' : ''}">
+      <div class="pl1"><b>${esc(nomeCli(cli) || c.nome)}</b>${off ? '<span class="pst">AS · fora da meta</span>' : ''}${conectou(c, mesAtual.k) ? `<span class="pst comprador">Conectado ${mesAtual.n}</span>` : ''}</div>
+      <small><a href="#" data-act="pdv-detail" data-cod="${esc(c.cliente)}">${esc(c.cliente)}</a> · ${esc(grupoC(c).nome)} (setor ${esc(c.setor)})${dia ? ` · rota ${dia}` : ''}${hj ? ' · <b class="okc">visita hoje</b>' : ''}${c.statusCli && c.statusCli !== 'ATIVO' ? ` · <b class="late">${esc(c.statusCli)}</b>` : ''}</small>
+      <small>❄️ ${esc(c.descricao)} · série ${esc(c.serie || '—')} · comodato ${esc(c.id)} · emitido ${fmtBR(c.emissao)}/${c.emissao.slice(2, 4)}${c.recolha ? ` · <b class="late">recolhido ${fmtBR(c.recolha)}</b>` : ''}</small>
+      <div class="pacoes">${M.map((m) => instaladoNoMes(c, m) ? `<label><input type="checkbox" data-cx="${esc(c.id)}" data-mes="${m.k}" ${conectou(c, m.k) ? 'checked' : ''}><span>Conectou ${m.n}</span></label>` : '').join('')}
+        <button type="button" class="sm ghost" data-act="cx-nao" data-id="${esc(c.id)}">Não conecta → pendência</button></div>
+    </div>`;
+  };
+
+  return `<section class="card kpi12">
+      <header><h3>📶 KPI 14 · Coolers Conectados</h3>
+        <span class="tri-nav"><button class="icon sm" data-act="cx-tri" data-d="-3" aria-label="Trimestre anterior">‹</button><b>${T.nome}</b><button class="icon sm" data-act="cx-tri" data-d="3" aria-label="Próximo trimestre">›</button></span></header>
+      <div class="chips">${porMes.map((m) => `<button class="sm ${m.k === mesAtual.k ? 'on' : ''}" data-act="cx-mes" data-k="${m.k}">${m.n} · ${pct(m.ok, m.base)}</button>`).join('')}</div>
+      <div class="k12">
+        <div class="k12-big"><b class="${realMes * 100 >= meta ? 'okc' : 'late'}">${(realMes * 100).toFixed(0)}%</b><span>${pm.ok} conectado(s) ÷ ${pm.base} cooler(s) em ${mesAtual.n}</span>
+          <small>Meta ${meta}% · ${faltam ? `faltam <b>${faltam}</b> conexão(ões) no mês` : 'meta do mês batida ✓'}</small></div>
+        <div class="funil">
+          ${porMes.map((m) => `<div class="fun"><span class="fun-l">${m.n}</span><span class="fun-b"><i style="width:${m.base ? (m.ok / m.base) * 100 : 0}%"></i></span><b>${m.ok}/${m.base}</b></div>`).join('')}
+          <small class="hint">${T.nome}: real ${pct(totOk, totBase)} (ponderado: ${totOk}/${totBase}) · meta ${meta}% (média simples)</small>
+        </div>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px"><input type="checkbox" data-cxoff ${incluirOff ? 'checked' : ''}> Incluir PDVs AS (OFF Trade) na conta</label>
+      <span class="hint">Base: freezers de comodato emitidos desde ${fmtBR(cfg().conectDesde || '2025-09-01')}/${(cfg().conectDesde || '2025-09-01').slice(2, 4)} e ainda no PDV (${esc(C.arquivo)}, importado ${new Date(C.em).toLocaleDateString('pt-BR')}). Marque "Conectou" quando o BI de Instalação mostrar a conexão Sensify do mês.</span>
+    </section>
+
+    <section class="card">
+      <header><h3>Por RN · ${mesAtual.n}</h3></header>
+      <div class="tbl"><table class="cob cli"><thead><tr><th>RN</th><th>Coolers</th><th>Conectados</th><th>%</th><th>Faltam</th></tr></thead>
+      <tbody>${linhas.map((x) => `<tr class="${fRN === x.key ? 'sel' : ''} tap" data-act="cx-rn" data-k="${esc(x.key)}"><td>${esc(x.nome)}<small class="muted"> ${esc(x.setor)}</small></td><td><b>${x.base}</b></td><td>${x.ok}</td><td class="${x.base && x.ok / x.base >= meta / 100 ? 'okc' : 'late'}">${pct(x.ok, x.base)}</td><td>${x.base - x.ok}</td></tr>`).join('')}
+      <tr class="tot"><td>Total</td><td><b>${pm.base}</b></td><td>${pm.ok}</td><td>${pct(pm.ok, pm.base)}</td><td>${pm.base - pm.ok}</td></tr></tbody></table></div>
+    </section>
+
+    <section class="card filtros">
+      <div class="chips vdefil"><span class="hint">Mostrar:</span>${[['', 'Todos'], ['pend', 'Não conectados'], ['ok', 'Conectados']].map(([v, t]) => `<button class="sm ${so === v ? 'on' : ''}" data-act="cx-so" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="chips vdefil"><span class="hint">👤 RN:</span><button class="sm ${!fRN ? 'on' : ''}" data-act="cx-rn" data-k="">Todos</button>${linhas.map((x) => `<button class="sm ${fRN === x.key ? 'on' : ''}" data-act="cx-rn" data-k="${esc(x.key)}">${esc(x.nome === 'Sem RN' ? 'Sem RN ' + x.setor : x.nome)} (${x.base - x.ok})</button>`).join('')}</div>
+      <div class="chips vdefil"><span class="hint">🚚 Dia da rota:</span>${[['', 'Todos'], ['hoje', `Hoje (${DIAS[dow(today())]})`], ...['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'].map((d) => [d, d[0] + d.slice(1).toLowerCase()])].map(([v, t]) => `<button class="sm ${(ui.cxDia || '') === v ? 'on' : ''}" data-act="cx-dia" data-v="${v}">${t}</button>`).join('')}</div>
+      <div class="toolbar" style="margin:0"><input class="search" type="search" placeholder="Buscar cliente, série, comodato…" value="${esc(ui.cxBusca)}" data-input="cxBusca">
+        <div class="tb-actions"><button data-act="cx-csv">Exportar lista</button></div></div>
+    </section>
+    <h2 class="sec">Coolers · ${mesAtual.n} (${lista.length})</h2>
+    ${lista.length ? `<div class="plist">${lista.map(item).join('')}</div>` : '<div class="empty">Nada por aqui.</div>'}
+    <div><button data-act="comod-import">Atualizar comodatos (.csv)</button>${input}</div>`;
+}
+
+async function exportConectCSV() {
+  const C = S.config.comodatos; if (!C) return;
+  const T = triDe(ui.cxTri || today()), M = mesesTri(T);
+  const rows = [['Nro Comodato', 'Cód. Cliente', 'Cliente', 'Setor', 'RN', 'Rota', 'Equipamento', 'Série', 'Emissão', 'Segmento', ...M.map((m) => `Conectou ${m.n}`)]];
+  for (const c of C.lista.filter((c) => M.some((m) => instaladoNoMes(c, m)))) {
+    const cli = cliente(c.cliente);
+    rows.push([c.id, c.cliente, nomeCli(cli) || c.nome, c.setor, rnDoSetor(c.setor)?.nome || '', c.rota, c.descricao, c.serie, brDate(c.emissao), cli?.segmento || '', ...M.map((m) => (instaladoNoMes(c, m) ? (conectou(c, m.k) ? 'Sim' : 'Não') : '—'))]);
+  }
+  await shareOrDownload(csvBlob(rows), `coolers-conectados_${T.de.slice(0, 7)}_tri.csv`);
+}
+
+/* =========================================================================
    CLIENTES — cadastros sem compra e novos cadastros (da base de clientes)
    ========================================================================= */
 const brToIso = (x) => { const m = String(x || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
@@ -2588,8 +2737,10 @@ const visitado = (cod) => S.visitas.some((v) => v.codigo === cod);
 function viewClientes() {
   const abas = (t) => `<div class="tabs" role="tablist">
       <button class="${t === 'prosp' ? 'on' : ''}" data-act="cli-tab" data-t="prosp">🎯 Prospect (KPI 12)</button>
-      <button class="${t === 'cad' ? 'on' : ''}" data-act="cli-tab" data-t="cad">Cadastros</button></div>`;
+      <button class="${t === 'cad' ? 'on' : ''}" data-act="cli-tab" data-t="cad">Cadastros</button>
+      <button class="${t === 'conect' ? 'on' : ''}" data-act="cli-tab" data-t="conect">📶 Conectividade</button></div>`;
   if (!ui.cliTab || ui.cliTab === 'prosp') return abas('prosp') + viewProspect();
+  if (ui.cliTab === 'conect') return abas('conect') + viewConect();
   if (!S.clientes.length) return abas('cad') + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
   const temData = S.clientes.some((c) => c.dataCadastro);
   // novos cadastros: trimestre (out–nov–dez no 4º tri); sem compra: geral
@@ -2797,6 +2948,20 @@ const ACTIONS = {
   'nv-sync': () => sincronizar(true),
   'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; render(); },
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
+  'comod-import': () => $('#comodfile').click(),
+  'cx-mes': (b) => { ui.cxMes = b.dataset.k; render(); },
+  'cx-tri': (b) => { const x = parse((ui.cxTri || today()).slice(0, 8) + '01'); ui.cxTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); ui.cxMes = ''; render(); },
+  'cx-rn': (b) => { ui.cxRN = ui.cxRN === b.dataset.k ? '' : b.dataset.k; render(); },
+  'cx-dia': (b) => { ui.cxDia = b.dataset.v; render(); },
+  'cx-so': (b) => { ui.cxSo = b.dataset.v; render(); },
+  'cx-csv': exportConectCSV,
+  'cx-nao': async (b) => {
+    const c = S.config.comodatos?.lista.find((x) => x.id === b.dataset.id); if (!c) return;
+    const desc = `Cooler não conecta (Sensify) — série ${c.serie || '?'}, comodato ${c.id}. Bluetooth ativo? Etiqueta com "I"/"J"? Gravar vídeo da tentativa e acionar o suporte Sensify.`;
+    if (!confirm(`Criar pendência no PDV ${c.cliente}?\n\n${desc}`)) return;
+    await save('pendencias', { id: uid(), codigo: c.cliente, nomePdv: nomeCli(cliente(c.cliente)) || c.nome, descricao: desc, criada: today(), visitaId: '', agendaId: '', colabId: rnDoSetor(c.setor)?.id || '', tipo: '', resolvida: false, resolvidaEm: null, fotos: [], fotosRes: [] });
+    toast('Pendência criada em Pendências');
+  },
   'prosp-import': () => $('#prospfile').click(),
   'prosp-dia': (b) => { if (b.dataset.d) { ui.prospDia = b.dataset.d; render(); } },
   'prosp-tri': (b) => { const x = parse((ui.prospTri || today()).slice(0, 8) + '01'); ui.prospTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
@@ -2851,6 +3016,13 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'importfile' && t.files[0]) { importBackup(t.files[0]); t.value = ''; return; }
   if (t.id === 'basefile' && t.files[0]) { importBase(t.files[0]); t.value = ''; return; }
   if (t.id === 'prospfile' && t.files[0]) { importProspects(t.files[0]); t.value = ''; return; }
+  if (t.id === 'comodfile' && t.files[0]) { importComodatos(t.files[0]); t.value = ''; return; }
+  if (t.dataset.cx) {
+    const id = `cx|${t.dataset.cx}|${t.dataset.mes}`, n = S.notas.find((x) => x.id === id) || { id };
+    n.ok = t.checked; n.em = today(); await save('notas', n); toast(t.checked ? 'Conexão marcada ✓' : 'Conexão desmarcada'); render(); return;
+  }
+  if (t.dataset.cxoff !== undefined) { ui.cxOff = t.checked; render(); return; }
+  if (t.dataset.cfgtxt) { S.config[t.dataset.cfgtxt] = t.value; S.config.listasEm = new Date().toISOString(); await saveConfig(); agendarSync(); toast('Salvo'); return; }
   if (t.dataset.prc) {
     const id = `prc|${t.dataset.prc}`, n = S.notas.find((x) => x.id === id) || { id };
     n[t.dataset.campo] = t.checked; n[t.dataset.campo + 'Em'] = t.checked ? today() : null; await save('notas', n);

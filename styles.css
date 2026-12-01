@@ -551,3 +551,7 @@ details.card > summary { cursor: pointer; }
 .pst.basecomp { background: var(--ok-soft); color: var(--ok); }
 .banner.info { background: var(--rn-soft); color: var(--rn); }
 .cadp .pst { justify-self: start; }
+
+/* ===== v29: conectividade ===== */
+.kpi12 .chips button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.prosp.cx .pacoes button { min-height: 0; padding: 6px 10px; font-size: 12.5px; border-radius: 999px; }
