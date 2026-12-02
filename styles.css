@@ -572,3 +572,27 @@ details.card > summary { cursor: pointer; }
 .folga-add button { grid-column: 1 / -1; }
 @media (min-width: 900px) { .folga-add { grid-template-columns: 140px 1fr 160px 140px auto; } .folga-add button { grid-column: auto; } }
 .folga-tag.facult { background: var(--warn-soft); color: var(--warn); font-weight: 500; }
+
+/* v34 — tasks e PDVs essenciais */
+.ess { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--surface); }
+.ess > summary, .tgrp > summary { cursor: pointer; padding: 4px 0; }
+.ess .pdvlist { margin-top: 6px; }
+.pdvlist li.feito { opacity: .6; }
+.pdvlist li > span { flex: 1; min-width: 0; }
+.etag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); margin: 1px 2px 0 0; }
+.etag.task { background: #e0ecff; border-color: #b9d0fb; color: #1e3a8a; }
+.etag.semcompra { background: #fff4d6; border-color: #f3d98b; color: #7a5200; }
+.etag.semvisita { background: #fde4e4; border-color: #f5b5b5; color: #8a1c1c; }
+.etag.prosp { background: #e3f6ee; border-color: #a9dfc6; color: #0f5d43; }
+.tgrp { border-top: 1px solid var(--border); padding: 6px 0; }
+.tst { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; align-self: flex-start; background: var(--surface-2); }
+.tst.open { background: #e0ecff; color: #1e3a8a; }
+.tst.valid { background: #dcf5e7; color: #0f5d43; }
+.tst.invalid { background: #fde4e4; color: #8a1c1c; }
+@media (prefers-color-scheme: dark) {
+  .etag.task, .tst.open { background: #1e2f55; color: #bcd2ff; border-color: #2c4478; }
+  .etag.semcompra { background: #3d3010; color: #f5d98b; border-color: #5c4a19; }
+  .etag.semvisita, .tst.invalid { background: #4a1d1d; color: #f8b4b4; border-color: #6b2a2a; }
+  .etag.prosp, .tst.valid { background: #12392b; color: #a6e6c8; border-color: #1d5640; }
+}
+.ess .pdvlist li > span, .tgrp .pdvlist li > span { display: block; line-height: 1.45; }

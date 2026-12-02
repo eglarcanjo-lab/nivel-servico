@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '33';
+const APP_VERSION = '34';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -326,6 +326,7 @@ function routeSection(a) {
       <div class="kpi"><b>${pend.filter((p) => !p.resolvida).length}</b><span>Pendências abertas</span><small>${pend.length} lançada(s)</small></div>
       <div class="kpi"><b>${(() => { const m = vs.map(npsMedia).filter((x) => x != null); return m.length ? (m.reduce((a, b) => a + b, 0) / m.length).toFixed(1) : '—'; })()}</b><span>NPS médio (1–5)</span><small>${vs.filter((v) => npsMedia(v) != null).length} respondido(s) · ${ct} possível CT</small></div>
     </div>
+    ${a.tipo === 'RN' && a.colabId ? essHtml(a.colabId, a.data, false) : ''}
     <button class="primary wide" data-act="visita-add" data-agenda="${a.id}">+ Registrar PDV visitado</button>
     ${vs.length ? `<div class="vlist">${vs.map(visitCard).join('')}</div>` : '<div class="empty">Nenhum PDV registrado ainda.</div>'}`;
 }
@@ -882,6 +883,134 @@ function openFolgaDia(d) {
 }
 
 /* =========================================================================
+   TASKS DE EXECUÇÃO (relatório diário) + PDVs ESSENCIAIS DO RN NO DIA
+   S.config.tasks = { em, arquivo, textos: [..], lista: [{ k, pdv, setor, cl, tx, st, dv, cp, ju, pt }] }
+   tx/ju = índice em textos. st = open | valid | invalid. Cada import acumula (chave PDV|id task|data visita).
+   ========================================================================= */
+const TASK_ST = { open: 'Open', valid: 'Valid', invalid: 'Invalid' };
+const stTask = (s) => { const n = norm(s); return n.startsWith('valid') ? 'valid' : n.startsWith('invalid') ? 'invalid' : n === 'open' || !n ? 'open' : n; };
+const tasksLista = () => S.config.tasks?.lista || [];
+const _tx = (i) => S.config.tasks?.textos?.[i] || '';
+const mesmoSetor = (a, b) => !!Number(a) && Number(a) === Number(b);
+const setorTask = (t) => t.setor || cliente(t.pdv)?.setor || '';
+function rnTask(t) { const s = setorTask(t), rn = rnDoSetorNum(s); return rn ? { key: rn.id, nome: rn.nome } : { key: 'set:' + (s || '?'), nome: s ? `Setor ${s}` : 'Sem RN' }; }
+const diaDoCli = (cod, d) => { const c = cliente(cod); return !!c && (c.diaVisita || '').split('/').map((x) => x.trim()).includes(DIA_VDE[dow(d)]); };
+const stDet = (t) => (t.st === 'open' ? (t.cp ? 'completa · aguarda validação' : _tx(t.ju) ? 'não feita: ' + _tx(t.ju) : 'a executar') : '');
+
+async function importTasks(file) {
+  let rows;
+  try {
+    if (/\.csv$/i.test(file.name)) {
+      const b = await file.arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+      const first = t.slice(0, t.indexOf('\n'));
+      rows = parseCSV(t, first.split(';').length >= first.split(',').length ? ';' : ',');
+    } else rows = await lerXlsx(file);
+  } catch (e) { alert(`Não consegui ler "${file.name}": ${e.message}`); return; }
+  const hi = rows.findIndex((r) => r.some((c) => norm(c) === 'effectiveness result') || (r.some((c) => /cluster/.test(norm(c))) && r.some((c) => norm(c) === 'pdv')));
+  if (hi < 0) { alert('Arquivo não reconhecido: não achei as colunas "Pdv" e "Effectiveness Result". Use o relatório de Tasks.'); return; }
+  const head = rows[hi].map((h) => norm(h));
+  const achar = (...res) => { for (const re of res) { const i = head.findIndex((h) => re.test(h)); if (i >= 0) return i; } return -1; };
+  const ix = { pdv: achar(/^pdv$/, /^cod.*pdv/, /pdv/), setor: achar(/^setor$/, /setor/), cl: achar(/cluster secund/, /cluster/), cl1: achar(/cluster prim/),
+    tx: achar(/texto da tarefa/, /tarefa/), st: achar(/effectiveness/, /status/), dv: achar(/data visita/), cp: achar(/^completa/),
+    ju: achar(/justificativa/), pt: achar(/pontuacao/), id: achar(/id task/) };
+  const g = (r, k) => (ix[k] >= 0 ? String(r[ix[k]] ?? '').trim() : '');
+  const P = S.config.tasks?.textos ? S.config.tasks : { textos: [], lista: [] };
+  const textos = [...P.textos], tIdx = new Map(textos.map((t, i) => [t, i]));
+  const ti = (t) => { if (!t) return -1; if (!tIdx.has(t)) { tIdx.set(t, textos.length); textos.push(t); } return tIdx.get(t); };
+  const novos = [];
+  for (const r of rows.slice(hi + 1)) {
+    const pdv = normCod(g(r, 'pdv'));
+    if (!pdv || !/^\d/.test(pdv)) continue;
+    const dv = ix.dv >= 0 ? dataPlanilha(r[ix.dv]) : '';
+    const o = { pdv, setor: g(r, 'setor'), cl: g(r, 'cl') || g(r, 'cl1') || 'Sem cluster', tx: ti(g(r, 'tx')), st: stTask(g(r, 'st')), dv, cp: g(r, 'cp') === '1', ju: ti(g(r, 'ju')), pt: Number(g(r, 'pt')) || 0 };
+    o.k = `${pdv}|${g(r, 'id')}|${o.tx}|${dv}`;
+    novos.push(o);
+  }
+  if (!novos.length) { alert('Nenhuma task encontrada no arquivo.'); return; }
+  const n = (arr, s) => arr.filter((t) => t.st === s).length;
+  // acumula: mantém mês atual e anterior; as do arquivo substituem as de mesma chave
+  const corte = iso(new Date(+today().slice(0, 4), +today().slice(5, 7) - 2, 1));
+  const map = new Map(P.lista.filter((t) => (t.dv || '9') >= corte).map((t) => [t.k, t]));
+  let atual = 0; for (const o of novos) { if (map.has(o.k)) atual++; map.set(o.k, o); }
+  const dvs = [...new Set(novos.map((t) => t.dv))].filter(Boolean).sort();
+  if (!confirm(`Relatório de tasks: ${novos.length} task(s)${dvs.length ? ` · visitas de ${dvs.map(fmtBR).join(', ')}` : ''}\n${n(novos, 'open')} Open (${novos.filter((t) => t.cp && t.st === 'open').length} completas aguardando validação) · ${n(novos, 'valid')} Valid · ${n(novos, 'invalid')} Invalid\n\n${novos.length - atual} nova(s) · ${atual} já existiam (status atualizado).\n\nImportar?`)) return;
+  S.config.tasks = { em: new Date().toISOString(), arquivo: file.name, textos, lista: [...map.values()] };
+  await saveConfig();
+  if (typeof agendarSync === 'function') agendarSync(500);
+  render(); toast(`${novos.length} tasks importadas`);
+}
+
+function viewTasks() {
+  const P = S.config.tasks;
+  const input = '<input type="file" id="taskfile" accept=".xlsx,.csv" hidden>';
+  if (!P?.lista?.length) return `<section class="card"><header><h3>📋 Tasks de execução</h3></header>
+      <span class="hint">Importe o relatório diário de Tasks (.xlsx com Pdv, Setor, Cluster, Texto da Tarefa, Effectiveness Result). Cada importação atualiza o status e acumula o mês.</span>
+      <button class="primary" data-act="task-import" style="justify-self:start">Importar tasks</button>${input}</section>`;
+  const por = ui.taskPor || 'cluster', fst = ui.taskSt || '', per = ui.taskDia || 'mes', mes = today().slice(0, 7);
+  const datas = [...new Set(P.lista.map((t) => t.dv).filter(Boolean))].sort().reverse();
+  const L = P.lista.filter((t) => (per === 'mes' ? (t.dv || '').startsWith(mes) : per === 'tudo' ? true : t.dv === per));
+  const n = (arr, s) => arr.filter((t) => t.st === s).length;
+  const chave = (t) => (por === 'cluster' ? { key: t.cl, nome: t.cl } : por === 'rn' ? rnTask(t) : { key: t.pdv, nome: `${nomeCli(cliente(t.pdv)) || t.pdv} · ${t.pdv}` });
+  const grp = {};
+  for (const t of L) { const k = chave(t); (grp[k.key] = grp[k.key] || { ...k, ts: [] }).ts.push(t); }
+  const gs = Object.values(grp).sort((a, b) => n(b.ts, 'open') - n(a.ts, 'open') || b.ts.length - a.ts.length || a.nome.localeCompare(b.nome));
+  const pct = (arr) => (arr.length ? pctTxt(n(arr, 'valid') / arr.length) : '—');
+  const pill = (t) => `<span class="tst ${t.st}">${esc(TASK_ST[t.st] || t.st)}${t.cp && t.st === 'open' ? ' ✓' : ''}</span>`;
+  const item = (t) => `<li><code>${esc(t.pdv)}</code><span><a href="#" data-act="pdv-detail" data-cod="${esc(t.pdv)}">${esc(nomeCli(cliente(t.pdv)) || t.pdv)}</a>${por !== 'cluster' ? ` <small class="etag">${esc(t.cl)}</small>` : ''}<br><small>${esc(_tx(t.tx) || '—')}</small><br><small class="muted">visita ${fmtBR(t.dv)}${por !== 'rn' ? ` · ${esc(rnTask(t).nome)}` : ''}${t.pt ? ` · ${t.pt} pts` : ''}${stDet(t) ? ` · <b class="${t.cp ? 'okc' : _tx(t.ju) ? 'late' : ''}">${esc(stDet(t))}</b>` : ''}</small></span>${pill(t)}</li>`;
+  const cp = L.filter((t) => t.st === 'open' && t.cp).length, nf = L.filter((t) => t.st === 'open' && !t.cp && _tx(t.ju)).length;
+  return `<section class="card">
+      <header><h3>📋 Tasks de execução</h3><button class="sm" data-act="task-import">Importar do dia</button>${input}</header>
+      <span class="hint">Último: ${esc(P.arquivo)} · ${new Date(P.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${P.em.slice(0, 10) < today() ? ' · <b class="late">importe o relatório de hoje</b>' : ''}</span>
+      <label>Período<select id="task-dia">${options([{ v: 'mes', t: 'Mês atual' }, { v: 'tudo', t: 'Tudo importado' }, ...datas.map((d) => ({ v: d, t: `Visita ${DIAS[dow(d)]} ${fmtBR(d)}` }))], per)}</select></label>
+      <div class="kpis">
+        <div class="kpi"><b>${L.length}</b><span>Tasks</span><small>${new Set(L.map((t) => t.pdv)).size} PDVs</small></div>
+        <div class="kpi"><b>${n(L, 'open')}</b><span>Open</span><small>${cp} completa(s) · ${nf} não feita(s)</small></div>
+        <div class="kpi"><b class="okc">${n(L, 'valid')}</b><span>Valid</span><small>${pct(L)} do total</small></div>
+        <div class="kpi"><b class="late">${n(L, 'invalid')}</b><span>Invalid</span><small>refazer / contestar</small></div>
+      </div>
+      <div class="tabs"><button class="${por === 'cluster' ? 'on' : ''}" data-act="task-por" data-v="cluster">Por cluster</button><button class="${por === 'rn' ? 'on' : ''}" data-act="task-por" data-v="rn">Por RN</button><button class="${por === 'pdv' ? 'on' : ''}" data-act="task-por" data-v="pdv">Por PDV</button></div>
+      <div class="tbl"><table><thead><tr><th>${por === 'cluster' ? 'Cluster' : por === 'rn' ? 'RN' : 'PDV'}</th><th>Open</th><th>Valid</th><th>Invalid</th><th>Total</th><th>% Valid</th></tr></thead>
+        <tbody>${gs.slice(0, 200).map((x) => `<tr><td>${esc(x.nome)}</td><td>${n(x.ts, 'open') || ''}</td><td>${n(x.ts, 'valid') || ''}</td><td>${n(x.ts, 'invalid') || ''}</td><td>${x.ts.length}</td><td>${pct(x.ts)}</td></tr>`).join('')}
+        <tr class="tot"><td>Total</td><td><b>${n(L, 'open')}</b></td><td><b>${n(L, 'valid')}</b></td><td><b>${n(L, 'invalid')}</b></td><td><b>${L.length}</b></td><td><b>${pct(L)}</b></td></tr></tbody></table></div>
+    </section>
+    <section class="card">
+      <div class="tabs">${[['', 'Todas'], ['open', 'Open'], ['valid', 'Valid'], ['invalid', 'Invalid']].map(([v, t]) => `<button class="${fst === v ? 'on' : ''}" data-act="task-st" data-v="${v}">${t} (${v ? n(L, v) : L.length})</button>`).join('')}</div>
+      ${gs.map((x) => { const ts = x.ts.filter((t) => !fst || t.st === fst); return ts.length ? `<details class="tgrp"><summary><b>${esc(x.nome)}</b> <small class="muted">${ts.length} task(s) · ${n(x.ts, 'open')} open · ${pct(x.ts)} valid</small></summary><ul class="pdvlist">${ts.slice(0, 300).map(item).join('')}</ul>${ts.length > 300 ? `<span class="hint">Mostrando 300 de ${ts.length}. Filtre o período ou mude o agrupamento.</span>` : ''}</details>` : ''; }).join('') || '<span class="hint">Nenhuma task com esse status.</span>'}
+    </section>`;
+}
+
+/* PDVs essenciais do RN no dia: tasks open, novos sem compra, novos sem visita (KPI 3), prospects do dia (KPI 12) */
+function essenciaisRN(colabId, d) {
+  const rn = colab(colabId); if (!rn?.setor) return null;
+  const set = rn.setor, T = triDe(d), m = new Map();
+  const add = (cod, nome, tag, cls) => { const k = cod || 'p:' + nome; if (!m.has(k)) m.set(k, { cod, nome, tags: [] }); const x = m.get(k); if (!x.tags.some((t) => t.t === tag)) x.tags.push({ t: tag, cls }); };
+  for (const t of tasksLista()) if (t.st === 'open' && !t.cp && mesmoSetor(setorTask(t), set) && (t.dv ? t.dv === d : diaDoCli(t.pdv, d))) { add(t.pdv, nomeCli(cliente(t.pdv)) || t.pdv, '', 'task'); const x = m.get(t.pdv); (x.cls = x.cls || new Set()).add(t.cl); }
+  for (const c of S.clientes) {
+    if (!mesmoSetor(c.setor, set) || String(c.ultimaCompra || '').trim() || !diaDoCli(c.id, d)) continue;
+    const cad = brToIso(c.dataCadastro); if (cad >= T.de && cad <= T.ate) add(c.id, nomeCli(c), '🆕 novo sem compra', 'semcompra');
+  }
+  for (const x of S.config.planCad?.lista || []) {
+    if (!mesmoSetor(x.rn, set) || x.okBI || x.ef1 || x.ef2 || prazoNC(x) < d) continue;
+    if ([x.pl1, x.pl2, x.prox].includes(d) || diaDoCli(x.pdv, d)) add(x.pdv, nomeCli(cliente(x.pdv)) || x.nome, `👣 novo sem visita · prazo ${fmtBR(prazoNC(x))}`, 'semvisita');
+  }
+  for (const l of prospLinhas()) if (l.data === d && mesmoSetor(l.setor, set)) add('', l.nome, `🎯 prospect · ${stProsp(l)[1]}`, 'prosp');
+  for (const x of m.values()) { const tk = x.tags.find((t) => t.cls === 'task'); if (tk) tk.t = `📋 ${x.cls.size > 1 ? x.cls.size + ' tasks: ' : ''}${[...x.cls].join(' · ')}`; }
+  const kpi = (x) => x.tags.filter((t) => t.cls !== 'task').length;
+  return [...m.values()].sort((a, b) => kpi(b) - kpi(a) || (b.cls?.size || 0) - (a.cls?.size || 0) || a.nome.localeCompare(b.nome));
+}
+function essHtml(colabId, d, compacto) {
+  const L = essenciaisRN(colabId, d);
+  if (!L) return '<span class="hint">Defina o Setor VDE deste RN em Cadastros para ver os PDVs essenciais.</span>';
+  const feito = (cod) => cod && S.visitas.some((v) => v.codigo === cod && v.data === d);
+  const fontes = [S.config.tasks ? '' : 'tasks', S.config.planCad ? '' : 'planificador de novos cadastros', S.config.prospects ? '' : 'prospects'].filter(Boolean);
+  const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
+  return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${L.filter((x) => feito(x.cod)).length} visitado(s)</small></summary>
+    ${L.length ? `<ul class="pdvlist">${L.map((x) => `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
+    ${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
+}
+
+/* =========================================================================
    MINHA AGENDA
    ========================================================================= */
 function weekNav(extra = '', botaoHoje = true) {
@@ -946,6 +1075,7 @@ function entryDyn(v) {
   let html = `<div class="row2">
     <label>${v.tipo === 'RN' ? 'RN' : 'Promotor'}<select name="colabId" required>${options(lista.map((c) => ({ v: c.id, t: c.nome })), v.colabId, 'Escolha…')}</select></label>
     <label>Rota / Setor<input name="rota" value="${esc(v.rota)}" placeholder="Opcional"></label></div>`;
+  if (v.tipo === 'RN' && v.colabId && v.data) html += `<div class="preview">${essHtml(v.colabId, v.data, false)}</div>`;
   if (v.tipo === 'PROM' && v.colabId && v.data) {
     const ps = pdvsDoDia(v.colabId, v.data);
     html += `<div class="preview"><b style="font-size:13px">Roteiro do promotor em ${DIAS[dow(v.data)]} ${fmtBR(v.data)}: ${ps.length} PDV(s)</b>
@@ -1592,6 +1722,8 @@ function viewCadastros() {
         <button class="primary" data-act="nc-import">Importar</button><input type="file" id="ncfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Planificador de coolers · KPI 14</b><small>XLSX do BI de Instalação (Conectividade = Sim) · ${S.config.planCoolers ? `${S.config.planCoolers.lista.length} coolers · ${new Date(S.config.planCoolers.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
         <button class="primary" data-act="plan-import">Importar</button><input type="file" id="planfile" accept=".xlsx,.csv" hidden></div>
+      <div class="imp"><div><b>Tasks de execução · diário</b><small>XLSX do relatório de Tasks · ${S.config.tasks ? `${S.config.tasks.lista.length} tasks acumuladas · ${new Date(S.config.tasks.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
+        <button class="primary" data-act="task-import">Importar</button><input type="file" id="taskfile" accept=".xlsx,.csv" hidden></div>
       <div class="imp"><div><b>Backup / lançamentos</b><small>Arquivo .json (backup do app ou resumo semanal que eu preparo)</small></div>
         <button data-act="import">Importar</button><input type="file" id="importfile" hidden></div>
       <span class="hint">${nuvemOk() ? 'Conectado à nuvem: importe em um aparelho só, os outros recebem sozinhos.' : 'Cada importação fica neste aparelho.'}</span>
@@ -2260,6 +2392,13 @@ async function baixar() {
         }
         continue;
       }
+      if (row.store === 'base' && row.id === 'tasks') {
+        if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.tasks?.em || '')) {
+          S.config.tasks = row.data; S.config.tasksEnviadoEm = row.data.em; total++;
+          toast(`Tasks atualizadas pela nuvem (${row.data.lista.length})`);
+        }
+        continue;
+      }
       if (row.store === 'base' && row.id === 'planCoolers') {
         if (!row.deleted && Array.isArray(row.data?.lista) && (row.data.em || '') > (S.config.planCoolers?.em || '')) {
           S.config.planCoolers = row.data; S.config.planEnviadoEm = row.data.em; total++;
@@ -2343,6 +2482,13 @@ async function enviar() {
     await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ store: 'base', id: 'planCad', data: pcad, deleted: false, atualizado: isoN(pcad.em) }]) });
     S.config.planCadEnviadoEm = pcad.em;
+  }
+  // tasks de execução: uma linha só
+  const tk = S.config.tasks;
+  if (tk?.em && S.config.tasksEnviadoEm !== tk.em) {
+    await api('/rest/v1/registros?on_conflict=user_id,store,id', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ store: 'base', id: 'tasks', data: tk, deleted: false, atualizado: isoN(tk.em) }]) });
+    S.config.tasksEnviadoEm = tk.em;
   }
   // planificador de coolers (KPI 14): uma linha só
   const pc = S.config.planCoolers;
@@ -3086,8 +3232,10 @@ function viewClientes() {
       <button class="${t === 'prosp' ? 'on' : ''}" data-act="cli-tab" data-t="prosp">🎯 Prospect (KPI 12)</button>
       <button class="${t === 'cad' ? 'on' : ''}" data-act="cli-tab" data-t="cad">Cadastros</button>
       <button class="${t === 'ncv' ? 'on' : ''}" data-act="cli-tab" data-t="ncv">🆕 NC Visitados</button>
-      <button class="${t === 'conect' ? 'on' : ''}" data-act="cli-tab" data-t="conect">📶 Conectividade</button></div>`;
+      <button class="${t === 'conect' ? 'on' : ''}" data-act="cli-tab" data-t="conect">📶 Conectividade</button>
+      <button class="${t === 'tasks' ? 'on' : ''}" data-act="cli-tab" data-t="tasks">📋 Tasks</button></div>`;
   if (ui.cliTab === 'ncv') return abas('ncv') + viewNCV();
+  if (ui.cliTab === 'tasks') return abas('tasks') + viewTasks();
   if (!ui.cliTab || ui.cliTab === 'prosp') return abas('prosp') + viewProspect();
   if (ui.cliTab === 'conect') return abas('conect') + viewConect();
   if (!S.clientes.length) return abas('cad') + '<div class="empty">Importe a base de clientes em Cadastros → Importações para ver esta aba.</div>';
@@ -3320,6 +3468,9 @@ const ACTIONS = {
   'comod-import': () => $('#comodfile').click(),
   'plan-import': () => $('#planfile').click(),
   'nc-import': () => $('#ncfile').click(),
+  'task-import': () => $('#taskfile').click(),
+  'task-por': (b) => { ui.taskPor = b.dataset.v; render(); },
+  'task-st': (b) => { ui.taskSt = b.dataset.v; render(); },
   'nc-mes': (b) => { ui.ncMes = b.dataset.k; ui.ncRN = ''; render(); },
   'nc-tri': (b) => { const x = parse((ui.ncTri || today()).slice(0, 8) + '01'); ui.ncTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); ui.ncMes = ''; render(); },
   'nc-rn': (b) => { ui.ncRN = ui.ncRN === b.dataset.k ? '' : b.dataset.k; render(); },
@@ -3394,6 +3545,8 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'comodfile' && t.files[0]) { importComodatos(t.files[0]); t.value = ''; return; }
   if (t.id === 'planfile' && t.files[0]) { importPlanCoolers(t.files[0]); t.value = ''; return; }
   if (t.id === 'ncfile' && t.files[0]) { importPlanCad(t.files[0]); t.value = ''; return; }
+  if (t.id === 'taskfile' && t.files[0]) { importTasks(t.files[0]); t.value = ''; return; }
+  if (t.id === 'task-dia') { ui.taskDia = t.value; render(); return; }
   if (t.dataset.nc) {
     const id = `nc|${t.dataset.nc}`, n = S.notas.find((x) => x.id === id) || { id };
     n[t.dataset.campo] = t.checked; n[t.dataset.campo + 'Em'] = t.checked ? today() : null; await save('notas', n);
