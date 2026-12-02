@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '37';
+const APP_VERSION = '38';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -997,9 +997,21 @@ function essenciaisRN(colabId, d) {
     if ([x.pl1, x.pl2, x.prox].includes(d) || diaDoCli(x.pdv, d)) add(x.pdv, nomeCli(cliente(x.pdv)) || x.nome, `👣 novo sem visita · prazo ${fmtBR(prazoNC(x))}`, 'semvisita');
   }
   for (const l of prospLinhas()) if (l.data === d && mesmoSetor(l.setor, set)) { add('', l.nome, `🎯 prospect · ${stProsp(l)[1]}`, 'prosp'); m.get('p:' + l.nome).prosp = l; }
+  // dia ainda não publicado pelo BI: prevê os prospects em aberto do setor nas cidades da rota do RN nesse dia
+  if (d >= today() && !prospLinhas().some((l) => l.data === d)) for (const l of prospPrevistos(set, d)) { add('', l.nome, `🎯 prospect em aberto · previsto · ${l._n}ª tentativa (última ${fmtBR(l.data)})`, 'prosp'); m.get('p:' + l.nome).prosp = l; }
   for (const x of m.values()) { const tk = x.tags.find((t) => t.cls === 'task'); if (tk) tk.t = `📋 ${x.cls.size > 1 ? x.cls.size + ' tasks: ' : ''}${[...x.cls].join(' · ')}`; }
   const kpi = (x) => x.tags.filter((t) => t.cls !== 'task').length;
   return [...m.values()].sort((a, b) => kpi(b) - kpi(a) || (b.cls?.size || 0) - (a.cls?.size || 0) || a.nome.localeCompare(b.nome));
+}
+/* cidade do endereço Google: "..., Conde - PB, 58322-000, Brazil" → Conde */
+const cidadeEnd = (e) => { const ms = [...String(e || '').matchAll(/(?:^|,)\s*([^,]+?)\s*-\s*[A-Z]{2}(?![a-z])/g)]; return ms.length ? norm(ms[ms.length - 1][1]) : ''; };
+/* prospects ainda em aberto do setor: o BI replaneja no mesmo dia da semana da última tentativa (semanal/quinzenal).
+   Previsto = sem cadastro/compra, última tentativa nos últimos 35 dias, mesmo dia da semana do dia consultado. */
+function prospPrevistos(set, d) {
+  const ult = {}, n = {};
+  for (const l of prospLinhas()) { if (!mesmoSetor(l.setor, set)) continue; n[l.key] = (n[l.key] || 0) + 1; if (!ult[l.key] || l.data > ult[l.key].data) ult[l.key] = l; }
+  return Object.values(ult).filter((l) => dow(l.data) === dow(d) && l.data < d && l.data >= addDays(d, -35) && ['semresp', 'aguardando', 'respondido', 'validar'].includes(stProsp(l)[0]))
+    .map((l) => Object.assign(Object.create(l), { _n: n[l.key] + 1 }));
 }
 function essHtml(colabId, d, compacto) {
   const L = essenciaisRN(colabId, d);
@@ -1007,10 +1019,10 @@ function essHtml(colabId, d, compacto) {
   const feito = (cod) => cod && S.visitas.some((v) => v.codigo === cod && v.data === d);
   const fontes = [S.config.tasks ? '' : 'tasks', S.config.planCad ? '' : 'planificador de novos cadastros', S.config.prospects ? '' : 'prospects'].filter(Boolean);
   const ultProsp = prospLinhas().reduce((m, l) => (l.data > m ? l.data : m), '');
-  const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O arquivo de prospects vai até ${fmtBR(ultProsp)}: os prospects deste dia aparecem quando você importar o relatório do dia.</span>` : '';
+  const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O BI ainda não publicou os prospects deste dia (arquivo vai até ${fmtBR(ultProsp)}). "Previsto" = prospect do setor ainda em aberto, que o BI costuma replanejar no mesmo dia da semana da última tentativa; confirme importando o relatório do dia.</span>` : '';
   const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
   return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${L.filter((x) => feito(x.cod)).length} visitado(s)</small></summary>
-    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
+    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${x.prosp._n ? `previsto · ${x.prosp._n}ª tentativa` : esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
     ${avisoProsp}${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
 }
 
