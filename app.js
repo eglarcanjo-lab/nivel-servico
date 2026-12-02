@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '32';
+const APP_VERSION = '33';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -259,7 +259,9 @@ function viewHoje() {
   const pend = S.pendencias.filter((p) => !p.resolvida).length;
   const atras = S.planos.filter((p) => !p.feito && p.prazo && p.prazo < d).length;
   const turnoAgora = new Date().getHours() < 12 ? 'M' : 'T';
+  const offHoje = folgas().filter((f) => f.data === d);
   return `<div class="hoje-head"><div><h1>${DIAS[dow(d)]}, ${fmtBR(d)}</h1><small>${mesAno(d)}</small></div></div>
+    ${offHoje.map((f) => `<div class="folga-tag ${f.para ? 'pessoa' : ''}" style="margin-bottom:12px">${TIPOS_FOLGA[f.tipo]?.split(' ')[0] || '📅'} ${esc(f.desc)} · ${f.para ? esc(colabNome(f.para)) + ' não trabalha hoje' : 'dia não trabalhado'}</div>`).join('')}
     <div class="stats">
       <a class="stat" href="#/pendencias"><b>${pend}</b><span>pendência(s) aberta(s)</span></a>
       <a class="stat ${atras ? 'warn' : ''}" href="#/pendencias" data-act="pend-tab" data-tab="planos"><b>${atras}</b><span>plano(s) de ação atrasado(s)</span></a>
@@ -797,6 +799,89 @@ function openPdvDetail(cod) {
 }
 
 /* =========================================================================
+   FERIADOS E DIAS NÃO TRABALHADOS
+   Cada registro: { data, desc, tipo, para }  — para '' = todos; ou id de um colaborador
+   ========================================================================= */
+const TIPOS_FOLGA = { feriado: '🎉 Feriado', facultativo: '🏖️ Ponto facultativo', folga: '🛌 Folga', atestado: '🩺 Atestado', naotrab: '🚫 Não trabalhado' };
+const folgas = () => cfg().folgas || [];
+/* dia não trabalhado para alguém: vale o registro "para todos" ou o do próprio colaborador */
+/* ponto facultativo / meio expediente não bloqueia: só avisa (troque o tipo para Feriado se não for trabalhado) */
+const bloqueia = (f) => f.tipo !== 'facultativo';
+function folgaDe(data, colabId) { return folgas().find((f) => f.data === data && bloqueia(f) && (!f.para || (colabId && f.para === colabId))) || null; }
+const folgaGeral = (data) => folgas().find((f) => f.data === data && !f.para && bloqueia(f)) || null;
+const avisoFacult = (data) => folgas().find((f) => f.data === data && !bloqueia(f)) || null;
+/* dia útil anterior (seg–sex) sem folga — para remanejar visita mantendo a véspera do VDE */
+function diaUtilAnterior(d, colabId) { let x = addDays(d, -1); for (let i = 0; i < 10; i++) { if (dow(x) <= 5 && !folgaDe(x, colabId)) return x; x = addDays(x, -1); } return ''; }
+function pascoa(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return iso(new Date(y, mes - 1, dia));
+}
+function feriadosAno(y) {
+  const p = pascoa(y);
+  return [
+    [`${y}-01-01`, 'Confraternização Universal', 'feriado'], [addDays(p, -48), 'Carnaval', 'facultativo'], [addDays(p, -47), 'Carnaval', 'facultativo'],
+    [addDays(p, -2), 'Sexta-feira Santa', 'feriado'], [`${y}-04-21`, 'Tiradentes', 'feriado'], [`${y}-05-01`, 'Dia do Trabalho', 'feriado'],
+    [addDays(p, 60), 'Corpus Christi', 'facultativo'], [`${y}-08-05`, 'Fundação da Paraíba (PB)', 'feriado'], [`${y}-09-07`, 'Independência', 'feriado'],
+    [`${y}-10-12`, 'Nossa Senhora Aparecida', 'feriado'], [`${y}-11-02`, 'Finados', 'feriado'], [`${y}-11-15`, 'Proclamação da República', 'feriado'],
+    [`${y}-11-20`, 'Consciência Negra', 'feriado'], [`${y}-12-24`, 'Véspera de Natal (meio expediente)', 'facultativo'], [`${y}-12-25`, 'Natal', 'feriado'],
+    [`${y}-12-31`, 'Véspera de Ano Novo (meio expediente)', 'facultativo'],
+  ].map(([data, desc, tipo]) => ({ data, desc, tipo, para: '' }));
+}
+async function salvarFolgas(lista) {
+  S.config.folgas = lista.sort((a, b) => a.data.localeCompare(b.data));
+  S.config.listasEm = new Date().toISOString();
+  await saveConfig(); if (typeof agendarSync === 'function') agendarSync();
+}
+const paraNome = (f) => (f.para ? colabNome(f.para) : 'todos');
+
+function cardFolgas() {
+  const prox = folgas().filter((f) => f.data >= addDays(today(), -7));
+  const pessoas = [...colabs('RN'), ...colabs('PROM')];
+  return `<section class="card">
+    <header><h3>📅 Feriados e dias não trabalhados</h3></header>
+    <span class="hint">Valem na Agenda, na agenda dos promotores (visitas do dia aparecem para remanejar) e na produtividade. "Para" = todos, ou só um colaborador (folga, atestado).</span>
+    ${prox.length ? `<div class="checks">${prox.map((f) => `<div class="check ${f.data < today() ? 'done' : ''}"><span class="txt"><b>${DIAS[dow(f.data)]} ${fmtBR(f.data)}/${f.data.slice(2, 4)} · ${esc(f.desc || TIPOS_FOLGA[f.tipo])}</b><small>${TIPOS_FOLGA[f.tipo] || ''} · para ${esc(paraNome(f))}</small></span>
+        <button type="button" class="icon sm danger" data-act="folga-del" data-d="${f.data}" data-para="${esc(f.para || '')}" aria-label="Remover">×</button></div>`).join('')}</div>` : '<span class="hint">Nenhum dia cadastrado.</span>'}
+    <div class="folga-add">
+      <label>Data<input type="date" id="fg-data"></label>
+      <label>Descrição<input id="fg-desc" placeholder="Ex.: Emancipação de Conde"></label>
+      <label>Tipo<select id="fg-tipo">${options(Object.entries(TIPOS_FOLGA).map(([v, t]) => ({ v, t })), 'feriado')}</select></label>
+      <label>Para<select id="fg-para">${options([{ v: '', t: 'Todos' }, ...pessoas.map((c) => ({ v: c.id, t: c.nome }))], '')}</select></label>
+      <button data-act="folga-add">Adicionar</button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="sm" data-act="folga-nac" data-y="${today().slice(0, 4)}">+ Feriados nacionais e da PB ${today().slice(0, 4)}</button>
+      <button class="sm" data-act="folga-nac" data-y="${+today().slice(0, 4) + 1}">+ ${+today().slice(0, 4) + 1}</button>
+    </div>
+    <span class="hint">Feriados municipais (emancipação, padroeiro) mudam por cidade: cadastre os de Conde, Caaporã, Alhandra, Pitimbu…</span>
+  </section>`;
+}
+
+function openFolgaDia(d) {
+  const doDia = folgas().filter((f) => f.data === d);
+  const pessoas = [...colabs('RN'), ...colabs('PROM')];
+  openDialog(`<h2>${DIAS[dow(d)]}, ${fmtBR(d)}/${d.slice(2, 4)}</h2>
+    ${doDia.length ? `<div class="checks">${doDia.map((f) => `<div class="check"><span class="txt"><b>${esc(f.desc || TIPOS_FOLGA[f.tipo])}</b><small>${TIPOS_FOLGA[f.tipo] || ''} · para ${esc(paraNome(f))}</small></span>
+      <button type="button" class="icon sm danger" data-act="folga-del" data-d="${f.data}" data-para="${esc(f.para || '')}" aria-label="Remover">×</button></div>`).join('')}</div>` : '<span class="hint">Dia normal de trabalho.</span>'}
+    <fieldset class="ckset"><legend>Marcar como não trabalhado</legend>
+      <label>Descrição<input name="desc" placeholder="Ex.: Natal, folga, atestado…" autofocus></label>
+      <fieldset class="seg"><legend>Tipo</legend>${radios('tipo', TIPOS_FOLGA, 'feriado')}</fieldset>
+      <label>Para<select name="para">${options([{ v: '', t: 'Todos' }, ...pessoas.map((c) => ({ v: c.id, t: c.nome }))], '')}</select></label>
+    </fieldset>
+    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Fechar</button><button class="primary">Marcar dia</button></div>`, {
+    refresh() { closeDialog(); render(); },
+    async onSubmit(f) {
+      const fd = new FormData(f), tipo = fd.get('tipo') || 'feriado', para = fd.get('para') || '';
+      if (folgas().some((x) => x.data === d && (x.para || '') === para)) { toast('Já existe um registro para esse dia'); return false; }
+      await salvarFolgas([...folgas(), { data: d, desc: (fd.get('desc') || '').trim() || TIPOS_FOLGA[tipo].replace(/^\S+\s/, ''), tipo, para }]);
+      toast('Dia marcado');
+    },
+  });
+}
+
+/* =========================================================================
    MINHA AGENDA
    ========================================================================= */
 function weekNav(extra = '', botaoHoje = true) {
@@ -828,9 +913,10 @@ function dayCard(d, list) {
     return items.length ? `<div class="slot"><span class="slot-lbl">${TURNOS[t]}${items.length > 1 ? ` · ${items.length}` : ''}</span>${items.map(entryChip).join('')}</div>` : '';
   };
   const corpo = slot('D') + slot('M') + slot('T');
-  return `<section class="day ${isToday ? 'today' : ''}">
-    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<a class="ptag" href="#/clientes" data-act="prosp-ir" data-d="${d}" title="Prospects planejados (KPI 12)">🎯 ${prospNoDia(d)}</a>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}</header>
-    ${corpo || '<span class="hint">Livre</span>'}
+  return `<section class="day ${isToday ? 'today' : ''} ${folgaGeral(d) ? 'off' : ''}">
+    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<a class="ptag" href="#/clientes" data-act="prosp-ir" data-d="${d}" title="Prospects planejados (KPI 12)">🎯 ${prospNoDia(d)}</a>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}<button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
+    ${folgas().filter((f) => f.data === d).map((f) => `<div class="folga-tag ${f.para ? 'pessoa' : ''} ${bloqueia(f) ? '' : 'facult'}">${TIPOS_FOLGA[f.tipo]?.split(' ')[0] || '📅'} ${esc(f.desc)}${f.para ? ` · ${esc(colabNome(f.para))}` : ''}</div>`).join('')}
+    ${corpo || (folgaGeral(d) ? '' : '<span class="hint">Livre</span>')}
   </section>`;
 }
 
@@ -991,7 +1077,7 @@ function prodBloco(datas, um, varios, extra = '') {
   const porDia = Array.from({ length: ult }, (_, i) => datas.filter((d) => d === `${mes}-${pad(i + 1)}`).length);
   const total = porDia.reduce((a, b) => a + b, 0), max = Math.max(1, ...porDia);
   const limite = mes === today().slice(0, 7) ? Number(today().slice(8)) : ult;
-  let uteis = 0; for (let i = 1; i <= limite; i++) { const w = dow(`${mes}-${pad(i)}`); if (w <= 5) uteis++; }
+  let uteis = 0; for (let i = 1; i <= limite; i++) { const dd = `${mes}-${pad(i)}`; if (dow(dd) <= 5 && !folgaGeral(dd)) uteis++; }
   const melhor = porDia.indexOf(Math.max(...porDia));
   const nomeMes = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
   return `<section class="card prod">
@@ -1290,17 +1376,21 @@ function viewPromotores() {
 function promAgenda() {
   const w = ui.week, id = ui.promId;
   const days = DIAS_SEMANA.map((i) => addDays(w, i - 1));
-  const total = days.reduce((n, d) => n + pdvsDoDia(id, d).length, 0);
+  const total = days.reduce((n, d) => n + (folgaDe(d, id) ? 0 : pdvsDoDia(id, d).length), 0);
+  const perdidas = days.reduce((n, d) => n + (folgaDe(d, id) ? pdvsDoDia(id, d).length : 0), 0);
   const meus = S.agenda.filter((a) => a.tipo === 'PROM' && a.colabId === id && a.data >= w && a.data <= addDays(w, 6));
   return weekNav(`<button class="ghost" data-act="prom-tab" data-tab="base">Editar base</button>`, false)
-    + `<p class="count">${total} visita(s) programada(s) na semana para ${esc(colabNome(id))}.</p>`
+    + `<p class="count">${total} visita(s) programada(s) na semana para ${esc(colabNome(id))}.${perdidas ? ` <b class="late">${perdidas} caem em dia não trabalhado — remanejar.</b>` : ''}</p>`
     + `<div class="week">${days.map((d) => {
       const ps = pdvsDoDia(id, d);
       const eu = meus.filter((a) => a.data === d);
-      return `<section class="day ${d === today() ? 'today' : ''}">
-        <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small><span class="count" style="margin-left:auto">${ps.length} PDV(s)</span></header>
+      const off = folgaDe(d, id), novoDia = off ? diaUtilAnterior(d, id) : '';
+      return `<section class="day ${d === today() ? 'today' : ''} ${off ? 'off' : ''}">
+        <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small><span class="count" style="margin-left:auto">${ps.length} PDV(s)</span><button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
+        ${!off && avisoFacult(d) ? `<div class="folga-tag facult">🏖️ ${esc(avisoFacult(d).desc)} — confirmar se haverá visita</div>` : ''}
+        ${off ? `<div class="folga-tag ${off.para ? 'pessoa' : ''}">${TIPOS_FOLGA[off.tipo]?.split(' ')[0] || '📅'} ${esc(off.desc)} — visitas não acontecem${ps.length && novoDia ? `<br><b>Remanejar para ${DIAS[dow(novoDia)]} ${fmtBR(novoDia)}</b>` : ''}</div>` : ''}
         ${eu.length ? `<span class="pill done" style="width:fit-content">Você acompanha (${eu.map((a) => TURNOS[a.turno]).join(', ')})</span>` : ''}
-        ${ps.length ? `<ul class="pdvlist">${ps.map((p) => `<li><code>${esc(p.codigo)}</code><span>${esc(p.nome)}${vdeTag(p.codigo, d)}</span></li>`).join('')}</ul>` : '<span class="hint">Sem visitas</span>'}
+        ${ps.length ? `<ul class="pdvlist ${off ? 'riscada' : ''}">${ps.map((p) => `<li><code>${esc(p.codigo)}</code><span>${esc(p.nome)}${vdeTag(p.codigo, d)}</span></li>`).join('')}</ul>` : '<span class="hint">Sem visitas</span>'}
         <button class="add-slot sm" data-act="new-entry" data-date="${d}" data-tipo="PROM" data-colab="${id}">+ Acompanhar neste dia</button>
       </section>`;
     }).join('')}</div>`;
@@ -1539,6 +1629,7 @@ function viewCadastros() {
     ${listaTxt('materiais', 'Materiais e brindes (sugestões)', 'Um por linha. Aparecem como sugestão na aba Material da visita.')}
     ${listaTxt('focos', 'Focos do dia/turno', 'Um por linha. Aparecem como opções ao criar um compromisso.')}
     ${listaTxt('motivos', 'Motivos de dia interno', 'Um por linha. Ex.: reunião de quarta, relatórios…')}
+    ${cardFolgas()}
     <section class="card">
       <header><h3>Exportar para planilha</h3></header>
       <span class="hint">Arquivos CSV no mesmo esquema da planilha "Agenda Rota" — abrem direto no Excel.</span>
@@ -2073,7 +2164,7 @@ function textoRel() {
    ========================================================================= */
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
-const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde', 'metaNCV'];
+const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde', 'metaNCV', 'folgas'];
 const nv = () => (S.config.nuvem = S.config.nuvem || {});
 const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
 const isoN = (x) => (x ? new Date(x).toISOString() : '');
@@ -3206,6 +3297,26 @@ const ACTIONS = {
   'nv-sync': () => sincronizar(true),
   'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; render(); },
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
+  'folga-dia': (b) => openFolgaDia(b.dataset.d),
+  'folga-del': async (b) => {
+    const f = folgas().find((x) => x.data === b.dataset.d && (x.para || '') === (b.dataset.para || ''));
+    if (!f || !confirm(`Remover "${f.desc}" de ${fmtBR(f.data)}?`)) return;
+    await salvarFolgas(folgas().filter((x) => x !== f)); toast('Removido');
+    if (dlg.open) { closeDialog(); openFolgaDia(b.dataset.d); } render();
+  },
+  'folga-add': async () => {
+    const data = $('#fg-data').value, tipo = $('#fg-tipo').value, para = $('#fg-para').value;
+    if (!data) { toast('Informe a data'); return; }
+    if (folgas().some((x) => x.data === data && (x.para || '') === para)) { toast('Já existe um registro para esse dia'); return; }
+    await salvarFolgas([...folgas(), { data, desc: $('#fg-desc').value.trim() || TIPOS_FOLGA[tipo].replace(/^\S+\s/, ''), tipo, para }]);
+    render(); toast('Dia cadastrado');
+  },
+  'folga-nac': async (b) => {
+    const y = Number(b.dataset.y), novos = feriadosAno(y).filter((f) => !folgas().some((x) => x.data === f.data && !x.para));
+    if (!novos.length) { toast(`Feriados de ${y} já cadastrados`); return; }
+    if (!confirm(`Adicionar ${novos.length} feriado(s)/ponto(s) facultativo(s) de ${y}?\n\n${novos.map((f) => `${fmtBR(f.data)} ${f.desc}`).join('\n')}\n\nDepois você pode remover os que não valerem para a operação.`)) return;
+    await salvarFolgas([...folgas(), ...novos]); render(); toast(`${novos.length} dia(s) adicionado(s)`);
+  },
   'comod-import': () => $('#comodfile').click(),
   'plan-import': () => $('#planfile').click(),
   'nc-import': () => $('#ncfile').click(),
