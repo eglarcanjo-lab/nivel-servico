@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '35';
+const APP_VERSION = '36';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -267,7 +267,9 @@ function viewHoje() {
       <a class="stat ${atras ? 'warn' : ''}" href="#/pendencias" data-act="pend-tab" data-tab="planos"><b>${atras}</b><span>plano(s) de ação atrasado(s)</span></a>
     </div>
     ${(() => { const ph = prospHoje(); if (!ph.length) return ''; const rns = [...new Set(ph.map(rnProsp))];
-      return `<a class="prosp-hoje" href="#/clientes" data-act="spo-hoje"><b>🎯 ${ph.length} prospect(s) hoje</b><span>${esc(rns.join(', '))} · KPI 12 Conversão Prospect</span><span class="go">Ver ▶</span></a>`; })()}
+      return `<details class="prosp-hoje-d" ${ui.prospHojeOpen ? 'open' : ''}><summary class="prosp-hoje"><b>🎯 ${ph.length} prospect(s) hoje</b><span>${esc(rns.join(', '))} · KPI 12 Conversão Prospect</span><span class="go">Ver ▾</span></summary>
+        <div class="prosp-hoje-lista">${[...ph].sort((a, b) => rnProsp(a).localeCompare(rnProsp(b)) || a.nome.localeCompare(b.nome)).map(prospCard).join('')}
+        <a class="sm-link" href="#/clientes" data-act="spo-hoje">Abrir no SPO ▶</a></div></details>`; })()}
     <h2 class="sec">Compromissos de hoje</h2>
     ${ents.length ? `<div class="bigs">${ents.map(bigCard).join('')}</div>` : '<div class="empty">Nada na agenda para hoje.</div>'}
     <div class="ctas">
@@ -2759,6 +2761,20 @@ const prospHoje = () => prospLinhas().filter((l) => l.data === today());
 const prospNoDia = (d) => prospLinhas().filter((l) => l.data === d).length;
 const acaoProsp = (l) => S.notas.find((n) => n.id === `pr|${l.key}|${l.data}`) || {};
 
+function prospCard(l) {
+  const mesmos = prospLinhas().filter((x) => x.key === l.key).map((x) => x.data).sort();
+  const tent = { [`${l.key}|${l.data}`]: mesmos.indexOf(l.data) + 1 }, totTent = { [l.key]: mesmos.length };
+  const [cls, txt] = stProsp(l), a = acaoProsp(l), rn = rnDoSetorNum(l.setor), id = `${l.key}|${l.data}`;
+  const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.nome} ${l.end}`)}`;
+  return `<div class="prosp ${cls}">
+    <div class="pl1"><b>${esc(l.nome)}</b><span class="pst ${cls}">${txt}</span></div>
+    <small>${esc(rn ? rn.nome : 'Setor ' + l.setor)}${rn ? ` <span class="muted">(setor ${esc(l.setor)})</span>` : ''} · tentativa ${tent[id] || 1} de ${totTent[l.key]}${l.horario && !/nao disponivel/i.test(l.horario) ? ' · 🕘 ' + esc(l.horario) : ''}${l.gps ? ' · GPS ' + esc(l.gps) : ''}</small>
+    <small>📍 <a href="${maps}" target="_blank" rel="noopener">${esc(l.end || 'ver no mapa')}</a>${l.tel ? ` · 📞 <a href="tel:${esc(l.tel.replace(/\D/g, ''))}">${esc(l.tel)}</a>` : ''}</small>
+    ${l.resposta ? `<small>💬 ${esc(l.resposta)}</small>` : ''}${l.unbpdv ? `<small>✓ Cadastro ${esc(l.unbpdv)}${l.dataInc ? ' em ' + fmtBR(l.dataInc) : ''}${l.dataCompra ? ' · 1ª compra ' + fmtBR(l.dataCompra) : ''}</small>` : ''}
+    <div class="pacoes">${[['falei', 'Falei com o RN'], ['acompanhei', 'Acompanhei a visita'], ['visitei', 'Visitei eu mesmo']].map(([c, t]) => `<label><input type="checkbox" data-pr="${esc(id)}" data-campo="${c}" ${a[c] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+  </div>`;
+}
+
 function viewProspect() {
   const P = S.config.prospects;
   const input = '<input type="file" id="prospfile" accept=".xlsx,.csv" hidden>';
@@ -2784,17 +2800,7 @@ function viewProspect() {
   const doDia = L.filter((l) => l.data === dia).sort((a, b) => rnProsp(a).localeCompare(rnProsp(b)) || a.nome.localeCompare(b.nome));
   const datas = [...new Set(L.map((l) => l.data))].sort();
   const prox = datas.filter((d) => d > dia).slice(0, 5), ant = datas.filter((d) => d < dia).slice(-1)[0];
-  const card = (l) => {
-    const [cls, txt] = stProsp(l), a = acaoProsp(l), rn = rnDoSetorNum(l.setor), id = `${l.key}|${l.data}`;
-    const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.nome} ${l.end}`)}`;
-    return `<div class="prosp ${cls}">
-      <div class="pl1"><b>${esc(l.nome)}</b><span class="pst ${cls}">${txt}</span></div>
-      <small>${esc(rn ? rn.nome : 'Setor ' + l.setor)}${rn ? ` <span class="muted">(setor ${esc(l.setor)})</span>` : ''} · tentativa ${tent[id] || 1} de ${totTent[l.key]}${l.horario && !/nao disponivel/i.test(l.horario) ? ' · 🕘 ' + esc(l.horario) : ''}${l.gps ? ' · GPS ' + esc(l.gps) : ''}</small>
-      <small>📍 <a href="${maps}" target="_blank" rel="noopener">${esc(l.end || 'ver no mapa')}</a>${l.tel ? ` · 📞 <a href="tel:${esc(l.tel.replace(/\D/g, ''))}">${esc(l.tel)}</a>` : ''}</small>
-      ${l.resposta ? `<small>💬 ${esc(l.resposta)}</small>` : ''}${l.unbpdv ? `<small>✓ Cadastro ${esc(l.unbpdv)}${l.dataInc ? ' em ' + fmtBR(l.dataInc) : ''}${l.dataCompra ? ' · 1ª compra ' + fmtBR(l.dataCompra) : ''}</small>` : ''}
-      <div class="pacoes">${[['falei', 'Falei com o RN'], ['acompanhei', 'Acompanhei a visita'], ['visitei', 'Visitei eu mesmo']].map(([c, t]) => `<label><input type="checkbox" data-pr="${esc(id)}" data-campo="${c}" ${a[c] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
-    </div>`;
-  };
+  const card = prospCard;
   // ---- por RN (trimestre) ----
   // por RN: cada visita conta para o RN que a recebeu (o mesmo prospect pode cair para RNs diferentes)
   const grp = {};
@@ -3638,3 +3644,4 @@ setInterval(() => { if (document.visibilityState === 'visible') sincronizar(); }
     navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
   }
 })();
+document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('prosp-hoje-d')) ui.prospHojeOpen = e.target.open; }, true);

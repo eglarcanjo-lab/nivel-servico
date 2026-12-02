@@ -596,3 +596,11 @@ details.card > summary { cursor: pointer; }
   .etag.prosp, .tst.valid { background: #12392b; color: #a6e6c8; border-color: #1d5640; }
 }
 .ess .pdvlist li > span, .tgrp .pdvlist li > span { display: block; line-height: 1.45; }
+
+/* v36 — prospects de hoje expansível */
+.prosp-hoje-d { margin-top: 12px; }
+.prosp-hoje-d > summary { list-style: none; cursor: pointer; margin-top: 0; }
+.prosp-hoje-d > summary::-webkit-details-marker { display: none; }
+.prosp-hoje-d[open] > summary .go { opacity: .85; }
+.prosp-hoje-lista { display: grid; gap: 8px; margin-top: 8px; }
+.prosp-hoje-lista .sm-link { justify-self: end; }
