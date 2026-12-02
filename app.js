@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '36';
+const APP_VERSION = '37';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -996,7 +996,7 @@ function essenciaisRN(colabId, d) {
     if (!mesmoSetor(x.rn, set) || x.okBI || x.ef1 || x.ef2 || prazoNC(x) < d) continue;
     if ([x.pl1, x.pl2, x.prox].includes(d) || diaDoCli(x.pdv, d)) add(x.pdv, nomeCli(cliente(x.pdv)) || x.nome, `👣 novo sem visita · prazo ${fmtBR(prazoNC(x))}`, 'semvisita');
   }
-  for (const l of prospLinhas()) if (l.data === d && mesmoSetor(l.setor, set)) add('', l.nome, `🎯 prospect · ${stProsp(l)[1]}`, 'prosp');
+  for (const l of prospLinhas()) if (l.data === d && mesmoSetor(l.setor, set)) { add('', l.nome, `🎯 prospect · ${stProsp(l)[1]}`, 'prosp'); m.get('p:' + l.nome).prosp = l; }
   for (const x of m.values()) { const tk = x.tags.find((t) => t.cls === 'task'); if (tk) tk.t = `📋 ${x.cls.size > 1 ? x.cls.size + ' tasks: ' : ''}${[...x.cls].join(' · ')}`; }
   const kpi = (x) => x.tags.filter((t) => t.cls !== 'task').length;
   return [...m.values()].sort((a, b) => kpi(b) - kpi(a) || (b.cls?.size || 0) - (a.cls?.size || 0) || a.nome.localeCompare(b.nome));
@@ -1010,7 +1010,7 @@ function essHtml(colabId, d, compacto) {
   const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O arquivo de prospects vai até ${fmtBR(ultProsp)}: os prospects deste dia aparecem quando você importar o relatório do dia.</span>` : '';
   const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
   return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${L.filter((x) => feito(x.cod)).length} visitado(s)</small></summary>
-    ${L.length ? `<ul class="pdvlist">${L.map((x) => `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
+    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
     ${avisoProsp}${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
 }
 
@@ -1047,7 +1047,7 @@ function dayCard(d, list) {
   };
   const corpo = slot('D') + slot('M') + slot('T');
   return `<section class="day ${isToday ? 'today' : ''} ${folgaGeral(d) ? 'off' : ''}">
-    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<a class="ptag" href="#/clientes" data-act="prosp-ir" data-d="${d}" title="Prospects planejados (KPI 12)">🎯 ${prospNoDia(d)}</a>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}<button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
+    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<button type="button" class="ptag" data-act="prosp-dia" data-d="${d}" title="Prospects do dia (KPI 12)">🎯 ${prospNoDia(d)}</button>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}<button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
     ${folgas().filter((f) => f.data === d).map((f) => `<div class="folga-tag ${f.para ? 'pessoa' : ''} ${bloqueia(f) ? '' : 'facult'}">${TIPOS_FOLGA[f.tipo]?.split(' ')[0] || '📅'} ${esc(f.desc)}${f.para ? ` · ${esc(colabNome(f.para))}` : ''}</div>`).join('')}
     ${corpo || (folgaGeral(d) ? '' : '<span class="hint">Livre</span>')}
   </section>`;
@@ -2768,7 +2768,7 @@ function prospCard(l) {
   const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.nome} ${l.end}`)}`;
   return `<div class="prosp ${cls}">
     <div class="pl1"><b>${esc(l.nome)}</b><span class="pst ${cls}">${txt}</span></div>
-    <small>${esc(rn ? rn.nome : 'Setor ' + l.setor)}${rn ? ` <span class="muted">(setor ${esc(l.setor)})</span>` : ''} · tentativa ${tent[id] || 1} de ${totTent[l.key]}${l.horario && !/nao disponivel/i.test(l.horario) ? ' · 🕘 ' + esc(l.horario) : ''}${l.gps ? ' · GPS ' + esc(l.gps) : ''}</small>
+    <small>${esc(rn ? rn.nome : 'Setor ' + l.setor)}${rn ? ` <span class="muted">(setor ${esc(l.setor)})</span>` : ''} · tentativa ${tent[id] || 1} de ${totTent[l.key]}${l.horario && !/nao disponivel/i.test(l.horario) ? ' · 🕘 funciona ' + esc(l.horario) + ' (Google)' : ''}${l.gps ? ' · GPS ' + esc(l.gps) : ''}</small>
     <small>📍 <a href="${maps}" target="_blank" rel="noopener">${esc(l.end || 'ver no mapa')}</a>${l.tel ? ` · 📞 <a href="tel:${esc(l.tel.replace(/\D/g, ''))}">${esc(l.tel)}</a>` : ''}</small>
     ${l.resposta ? `<small>💬 ${esc(l.resposta)}</small>` : ''}${l.unbpdv ? `<small>✓ Cadastro ${esc(l.unbpdv)}${l.dataInc ? ' em ' + fmtBR(l.dataInc) : ''}${l.dataCompra ? ' · 1ª compra ' + fmtBR(l.dataCompra) : ''}</small>` : ''}
     <div class="pacoes">${[['falei', 'Falei com o RN'], ['acompanhei', 'Acompanhei a visita'], ['visitei', 'Visitei eu mesmo']].map(([c, t]) => `<label><input type="checkbox" data-pr="${esc(id)}" data-campo="${c}" ${a[c] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
@@ -3502,7 +3502,14 @@ const ACTIONS = {
   'prosp-dia': (b) => { if (b.dataset.d) { ui.prospDia = b.dataset.d; render(); } },
   'prosp-tri': (b) => { const x = parse((ui.prospTri || today()).slice(0, 8) + '01'); ui.prospTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
   'spo-hoje': () => { ui.cliTab = 'prosp'; ui.prospDia = today(); if (route().name === 'clientes') render(); else location.hash = '#/clientes'; },
-  'prosp-ir': (b) => { ui.cliTab = 'prosp'; ui.prospDia = b.dataset.d; location.hash = '#/clientes'; },
+  'prosp-dia': (b) => {
+    const d = b.dataset.d, L = prospLinhas().filter((l) => l.data === d).sort((a, c) => rnProsp(a).localeCompare(rnProsp(c)) || a.nome.localeCompare(c.nome));
+    const rns = [...new Set(L.map(rnProsp))];
+    openDialog(`<h2>🎯 Prospects · ${DIAS[dow(d)]} ${fmtBR(d)}</h2>
+      ${rns.map((r) => `<h3 class="sec">${esc(r)} · ${L.filter((l) => rnProsp(l) === r).length}</h3><div class="prosp-hoje-lista">${L.filter((l) => rnProsp(l) === r).map(prospCard).join('')}</div>`).join('') || '<span class="hint">Nenhum prospect neste dia.</span>'}
+      <div class="dlg-actions"><button type="button" class="ghost" data-act="prosp-ir" data-d="${d}">Abrir no SPO</button><span class="sp"></span><button type="button" class="primary" data-act="close">Fechar</button></div>`, {});
+  },
+  'prosp-ir': (b) => { if (dlg.open) closeDialog(); ui.cliTab = 'prosp'; ui.prospDia = b.dataset.d; location.hash = '#/clientes'; },
   'cli-rn': (b) => { ui.cliRN = ui.cliRN === b.dataset.k ? '' : b.dataset.k; render(); },
   'cli-lista': (b) => { ui.cliLista = b.dataset.v; ui.cliRN = ''; render(); },
   'cli-tri': (b) => { const x = parse((ui.cliTri || today()).slice(0, 8) + '01'); ui.cliTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
