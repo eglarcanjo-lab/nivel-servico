@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '34';
+const APP_VERSION = '35';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1004,10 +1004,12 @@ function essHtml(colabId, d, compacto) {
   if (!L) return '<span class="hint">Defina o Setor VDE deste RN em Cadastros para ver os PDVs essenciais.</span>';
   const feito = (cod) => cod && S.visitas.some((v) => v.codigo === cod && v.data === d);
   const fontes = [S.config.tasks ? '' : 'tasks', S.config.planCad ? '' : 'planificador de novos cadastros', S.config.prospects ? '' : 'prospects'].filter(Boolean);
+  const ultProsp = prospLinhas().reduce((m, l) => (l.data > m ? l.data : m), '');
+  const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O arquivo de prospects vai até ${fmtBR(ultProsp)}: os prospects deste dia aparecem quando você importar o relatório do dia.</span>` : '';
   const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
   return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${L.filter((x) => feito(x.cod)).length} visitado(s)</small></summary>
     ${L.length ? `<ul class="pdvlist">${L.map((x) => `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
-    ${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
+    ${avisoProsp}${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
 }
 
 /* =========================================================================
@@ -2297,7 +2299,7 @@ function textoRel() {
 const NUVEM = { url: 'https://ehdqrvufwwomqhcdhdkz.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVoZHFydnVmd3dvbXFoY2RoZGt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDI2NjEsImV4cCI6MjExMTU3ODY2MX0.mFE6zP7ittSPw_vE1y4eB6sUYHYzKTMvIY5W8QWUZTM' };
 const CLOUD_STORES = ['colaboradores', ...SYNC_STORES];
 const LISTAS = ['focos', 'motivos', 'checkRN', 'checkPROM', 'tiposCT', 'npsDims', 'materiais', 'minExec', 'minRota', 'minOff', 'minProm', 'metaProspect', 'metaConect', 'conectDesde', 'metaNCV', 'folgas'];
-const nv = () => (S.config.nuvem = S.config.nuvem || {});
+const nv = () => (S.config ? (S.config.nuvem = S.config.nuvem || {}) : {});
 const nuvemOk = () => !!(NUVEM.key && !NUVEM.key.startsWith('__') && nv().refresh_token);
 const isoN = (x) => (x ? new Date(x).toISOString() : '');
 let syncState = { rodando: false, erro: '', pendente: false, ultimo: null };
@@ -2693,6 +2695,8 @@ async function importProspects(file) {
   if (hi < 0) { alert('Arquivo não reconhecido: não achei a coluna "Nome do PDV". Use a exportação do BI de Prospects (aba Planificador/Export).'); return; }
   const head = rows[hi].map((h) => norm(h));
   const ix = Object.fromEntries(Object.entries(PROSP_COLS).map(([k, h]) => [k, head.indexOf(h)]));
+  if (ix.resposta < 0) ix.resposta = head.findIndex((h) => h.startsWith('resposta survey')); // export novo: "Resposta Survey Ajustada"
+  if (ix.gv < 0) ix.gv = head.indexOf('codigo gv');
   const g = (r, k) => (ix[k] >= 0 ? r[ix[k]] : '');
   const linhas = [];
   for (const r of rows.slice(hi + 1)) {
