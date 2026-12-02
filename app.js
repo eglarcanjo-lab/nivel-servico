@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '38';
+const APP_VERSION = '39';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1059,7 +1059,7 @@ function dayCard(d, list) {
   };
   const corpo = slot('D') + slot('M') + slot('T');
   return `<section class="day ${isToday ? 'today' : ''} ${folgaGeral(d) ? 'off' : ''}">
-    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<button type="button" class="ptag" data-act="prosp-dia" data-d="${d}" title="Prospects do dia (KPI 12)">🎯 ${prospNoDia(d)}</button>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}<button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
+    <header><b>${DIAS[dow(d)]}</b><small>${fmtBR(d)}</small>${prospNoDia(d) ? `<button type="button" class="ptag" data-act="prosp-ver" data-d="${d}" title="Prospects do dia (KPI 12)">🎯 ${prospNoDia(d)}</button>` : ''}${isToday ? '<span class="tag">hoje</span>' : ''}<button class="icon sm ghost dia-cfg" data-act="folga-dia" data-d="${d}" aria-label="Feriado ou dia não trabalhado">📅</button></header>
     ${folgas().filter((f) => f.data === d).map((f) => `<div class="folga-tag ${f.para ? 'pessoa' : ''} ${bloqueia(f) ? '' : 'facult'}">${TIPOS_FOLGA[f.tipo]?.split(' ')[0] || '📅'} ${esc(f.desc)}${f.para ? ` · ${esc(colabNome(f.para))}` : ''}</div>`).join('')}
     ${corpo || (folgaGeral(d) ? '' : '<span class="hint">Livre</span>')}
   </section>`;
@@ -3366,7 +3366,14 @@ function render() {
   }
 }
 
+/* iPhone no Safari (fora da tela de início): ensina a instalar — instalado funciona sem internet e o iOS não apaga os dados */
+const ehIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const instalado = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 function renderBanner() {
+  if (ehIOS && !instalado() && localStorage.getItem('nsIosDica') !== '1') {
+    $('#banner').innerHTML = `<div class="banner ios">📲 <span>Instale no iPhone para usar sem internet: toque em <b>Compartilhar</b> <span class="ios-share" aria-hidden="true">⎋</span> e depois <b>Adicionar à Tela de Início</b>. No app instalado, entre na nuvem de novo (o iPhone guarda os dados do app separados do Safari).</span><button class="sm ghost" data-act="ios-ok">Entendi</button></div>`;
+    return;
+  }
   if (typeof nuvemOk === 'function' && nuvemOk()) {
     // nuvem é o backup: só avisa se ficar dias sem conseguir sincronizar
     const ok = nv().ultimoOk, d = ok ? (Date.now() - new Date(ok)) / 864e5 : 0;
@@ -3514,7 +3521,8 @@ const ACTIONS = {
   'prosp-dia': (b) => { if (b.dataset.d) { ui.prospDia = b.dataset.d; render(); } },
   'prosp-tri': (b) => { const x = parse((ui.prospTri || today()).slice(0, 8) + '01'); ui.prospTri = iso(new Date(x.getFullYear(), x.getMonth() + Number(b.dataset.d), 1)); render(); },
   'spo-hoje': () => { ui.cliTab = 'prosp'; ui.prospDia = today(); if (route().name === 'clientes') render(); else location.hash = '#/clientes'; },
-  'prosp-dia': (b) => {
+  'ios-ok': () => { localStorage.setItem('nsIosDica', '1'); renderBanner(); },
+  'prosp-ver': (b) => {
     const d = b.dataset.d, L = prospLinhas().filter((l) => l.data === d).sort((a, c) => rnProsp(a).localeCompare(rnProsp(c)) || a.nome.localeCompare(c.nome));
     const rns = [...new Set(L.map(rnProsp))];
     openDialog(`<h2>🎯 Prospects · ${DIAS[dow(d)]} ${fmtBR(d)}</h2>

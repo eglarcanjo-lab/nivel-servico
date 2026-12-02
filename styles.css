@@ -610,3 +610,9 @@ button.ptag { border: 0; min-height: 0; height: auto; line-height: 1.4; cursor: 
 .pdvlist li.pli { display: block; }
 .pdvlist li.pli > details > summary { cursor: pointer; }
 .pdvlist li.pli .prosp { margin-top: 6px; }
+
+/* v39 — aviso de instalação no iPhone; área segura do notch no app instalado */
+.banner.ios { align-items: center; }
+.banner.ios > span { flex: 1; }
+.ios-share { display: inline-block; transform: rotate(-90deg); }
+@media (display-mode: standalone) { .top { padding-top: max(env(safe-area-inset-top), 0px); } body { padding-bottom: env(safe-area-inset-bottom); } }
