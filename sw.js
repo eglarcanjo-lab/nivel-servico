@@ -1,7 +1,7 @@
 // Service worker: o app abre e funciona sem internet.
 // Arquivos do app: vêm do cache na hora (mesmo sem sinal ou com sinal fraco) e são atualizados em segundo plano.
 // Cada versão nova muda o nome do CACHE: o aparelho baixa tudo de novo e o app recarrega uma vez.
-const CACHE = 'ns-v41';
+const CACHE = 'ns-v42';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

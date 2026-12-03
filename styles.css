@@ -649,3 +649,8 @@ a.mais-it b { color: var(--text); }
 .nok-mot { display: block; margin-top: 2px; }
 .pdvlist li.nok { opacity: .7; }
 .afazer .marca { margin-top: 6px; }
+
+/* v42 — coordenadas no ajuste de cadastro */
+.ll-row{display:flex;gap:6px;align-items:center}
+.ll-row input{flex:1;min-width:0}
+.ll-row button{white-space:nowrap}

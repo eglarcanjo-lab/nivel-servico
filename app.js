@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '41';
+const APP_VERSION = '42';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -577,6 +577,7 @@ function openVisita(id) {
       <p class="hint" style="margin:0">Dados para ajuste de cadastro. Ficam salvos no PDV e aparecem no relatório.</p>
       ${c ? `<div class="kv"><span class="muted">Telefone na base</span><span>${esc(c.telefone) || '—'}</span><span class="muted">Endereço na base</span><span>${esc([c.endereco, c.complemento, c.bairro, c.cidade].filter(Boolean).join(' · '))}</span></div>` : ''}
       <label>Telefone atualizado<input name="cad_tel" type="tel" inputmode="tel" value="${esc(i0.telefone)}" placeholder="(83) 9 0000-0000"></label>
+      <label>Coordenadas (latitude, longitude)<span class="ll-row"><input name="cad_ll" inputmode="decimal" value="${esc(llTxt(i0))}" placeholder="-7.2604, -34.9071 (cole do Google Maps)"><button type="button" class="sm" data-act="cad-gps">📍 Minha localização</button></span></label>
       <label>Melhor horário de entrega<input name="cad_hora" value="${esc(i0.horarioEntrega)}" placeholder="Ex.: 8h às 11h / depois das 14h"></label>
       <label>Observação do cadastro<textarea name="cad_obs" rows="3" placeholder="Ponto de referência, responsável, ajuste de endereço…">${esc(i0.obsCadastro)}</textarea></label>
       <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="cad_feito" ${i0.ajusteFeito ? 'checked' : ''}> Ajuste já feito no sistema</label>
@@ -609,7 +610,7 @@ function openVisita(id) {
   const dots = () => {
     const set = (k, on) => { const d = $(`#dot-${k}`); if (d) d.classList.toggle('on', !!on); };
     set('exec', v.itens.some((i) => i.r)); set('nps', Object.keys(v.nps).length);
-    const i = info(); set('cad', i.telefone || i.horarioEntrega || i.obsCadastro);
+    const i = info(); set('cad', i.telefone || i.horarioEntrega || i.obsCadastro || i.ajusteEm);
     set('mat', S.materiais.some((m) => m.visitaId === v.id)); set('pend', v.obs || v.fotos?.length || S.pendencias.some((p) => p.visitaId === v.id));
   };
   const upd = () => {
@@ -629,20 +630,26 @@ function openVisita(id) {
     v.obs = (fd.get('obs') || '').trim();
     await save('visitas', v); upd();
   };
-  const saveCad = async () => {
+  const saveCad = async (opts) => {
     const fd = new FormData(dform);
     const it = Object.assign({ id: normCod(v.codigo) }, info());
-    const antes = `${it.telefone || ''}|${it.horarioEntrega || ''}|${it.obsCadastro || ''}`;
+    const antes = `${it.telefone || ''}|${it.horarioEntrega || ''}|${it.obsCadastro || ''}|${llTxt(it)}`;
     it.telefone = (fd.get('cad_tel') || '').trim(); it.horarioEntrega = (fd.get('cad_hora') || '').trim(); it.obsCadastro = (fd.get('cad_obs') || '').trim();
+    const llIn = (fd.get('cad_ll') || '').trim(), ll = parseLL(llIn);
+    if (!llIn) { it.lat = null; it.lng = null; }
+    else if (ll) { if (ll.lat !== it.lat || ll.lng !== it.lng) { it.lat = ll.lat; it.lng = ll.lng; it.geoEm = new Date().toISOString(); if (!opts?.acc) it.acc = null; } if (opts?.acc != null) it.acc = opts.acc; }
+    else if (opts?.avisar) toast('Coordenadas inválidas: use "latitude, longitude", ex.: -7.2604, -34.9071');
     const feito = fd.get('cad_feito') === 'on';
-    if (`${it.telefone}|${it.horarioEntrega}|${it.obsCadastro}` !== antes) { it.ajusteEm = v.data; it.ajusteVisitaId = v.id; it.ajusteColabId = v.colabId; if (!feito) it.ajusteFeito = false; }
+    if (`${it.telefone}|${it.horarioEntrega}|${it.obsCadastro}|${llTxt(it)}` !== antes) { it.ajusteEm = v.data; it.ajusteVisitaId = v.id; it.ajusteColabId = v.colabId; if (!feito) it.ajusteFeito = false; }
     if (feito !== !!it.ajusteFeito) { it.ajusteFeito = feito; it.ajusteFeitoEm = feito ? today() : null; }
     it.nomePdv = v.nome;
     await save('pdvInfo', it); dots();
+    const g = $('#v-geo'); if (g) g.innerHTML = geoBlock(v.codigo);
   };
   const refresh = () => {
     const p = $('#v-pend'); if (p) p.innerHTML = pendBlock(v.codigo, v);
     const g = $('#v-geo'); if (g) g.innerHTML = geoBlock(v.codigo);
+    const llI = $('[name="cad_ll"]', dform); if (llI && document.activeElement !== llI) llI.value = llTxt(info());
     const m = $('#v-mat'); if (m) m.innerHTML = matBlock();
     const pl = $('#v-planos'); if (pl) pl.innerHTML = planBlock();
     dots();
@@ -669,13 +676,13 @@ function openVisita(id) {
     onOpen(f) {
       upd(); renderThumbs($('#v-fotos', f), v, true);
       for (const n of ['obs', 'npsObs']) $(`[name="${n}"]`, f).addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(saveV, 600); });
-      for (const n of ['cad_tel', 'cad_hora', 'cad_obs']) $(`[name="${n}"]`, f).addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(saveCad, 600); });
+      for (const n of ['cad_tel', 'cad_hora', 'cad_obs', 'cad_ll']) $(`[name="${n}"]`, f).addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(saveCad, 600); });
     },
     async onChange(f, e) {
       const n = e.target.name;
       if (e.target.dataset.pend || e.target.dataset.mat || e.target.dataset.plano || n === 'mat_st') return; // tratados globalmente
       if (n === 'fotos') { await addFotos(e.target.files, v); e.target.value = ''; dots(); return; }
-      if (n?.startsWith('cad_')) { await saveCad(); return; }
+      if (n?.startsWith('cad_')) { clearTimeout(txtT); await saveCad({ avisar: n === 'cad_ll' }); return; }
       if (n === 'possivelCT') $('#v-tipoct', f).hidden = e.target.value !== 'Sim';
       if (n) await saveV();
     },
@@ -691,6 +698,17 @@ function openVisita(id) {
         dform.querySelectorAll('.vtab').forEach((s) => { s.hidden = s.dataset.t !== ui.vtab; });
         dform.querySelectorAll('.vtabs button').forEach((x) => x.classList.toggle('on', x === b));
         b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      },
+      'cad-gps': () => {
+        if (!navigator.geolocation) { alert('Este aparelho não oferece localização.'); return; }
+        toast('Obtendo localização…');
+        navigator.geolocation.getCurrentPosition(async (pos) => {
+          const inp = $('[name="cad_ll"]', dform); if (!inp) return;
+          inp.value = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+          await saveCad({ acc: pos.coords.accuracy });
+          toast(pos.coords.accuracy > 100 ? `Coordenadas salvas, mas com baixa precisão (±${Math.round(pos.coords.accuracy)} m)` : 'Coordenadas salvas no ajuste 📍');
+        }, (err) => alert(err.code === 1 ? 'Permita o acesso à localização para este app nas configurações do navegador.' : 'Não foi possível obter a localização. Tente de novo (de preferência ao ar livre).'),
+        { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
       },
       'all-sim': async () => { dform.querySelectorAll('.ckset .seg3 input[value="Sim"]').forEach((r) => { if (/^it\d+$/.test(r.name)) r.checked = true; }); await saveV(); },
       'pend-add': addPend,
@@ -749,6 +767,13 @@ async function renderThumbs(el, v, canDel) {
 }
 
 /* ----- localização ----- */
+function parseLL(t) {
+  const m = String(t || '').match(/(-?\d{1,2}[.,]\d{3,})\s*[,; ]\s*(-?\d{1,3}[.,]\d{3,})/);
+  if (!m) return null;
+  const lat = +m[1].replace(',', '.'), lng = +m[2].replace(',', '.');
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat: +lat.toFixed(6), lng: +lng.toFixed(6) } : null;
+}
+const llTxt = (i) => (i && i.lat != null ? `${i.lat}, ${i.lng}` : '');
 function salvarGeo(cod) {
   if (!navigator.geolocation) { alert('Este aparelho não oferece localização.'); return; }
   toast('Obtendo localização…');
@@ -756,6 +781,8 @@ function salvarGeo(cod) {
     cod = normCod(cod);
     const info = S.pdvInfo.find((x) => x.id === cod) || { id: cod };
     Object.assign(info, { lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6), acc: pos.coords.accuracy, geoEm: new Date().toISOString() });
+    if (!info.ajusteEm || info.ajusteFeito) { info.ajusteEm = today(); info.ajusteFeito = false; info.ajusteFeitoEm = null; }
+    if (!info.nomePdv) info.nomePdv = nomeCli(cliente(cod)) || '';
     await save('pdvInfo', info);
     toast(pos.coords.accuracy > 100 ? `Local salvo, mas com baixa precisão (±${Math.round(pos.coords.accuracy)} m). Tente atualizar ao ar livre.` : 'Localização do PDV salva 📍');
     if (dlg.open) dlgHandlers.refresh?.(); else render();
@@ -2452,7 +2479,7 @@ function viewRelatorio() {
         ${R.ag.length ? `<div class="checks">${R.ag.sort((a, b) => (a.data + TURNO_ORD[a.turno]).localeCompare(b.data + TURNO_ORD[b.turno])).map((a) => `<div class="check"><span class="txt"><b>${DIAS[dow(a.data)]} ${fmtBR(a.data)} · ${esc(whoEntry(a))}</b><small>${TURNOS[a.turno]} · ${STATUS[a.status]}${a.tipo !== 'INT' ? ` · ${S.visitas.filter((v) => v.agendaId === a.id).length} PDV(s)` : ''}${[...(a.focos || []), a.focoTxt].filter(Boolean).length ? ' · 🎯 ' + esc([...(a.focos || []), a.focoTxt].filter(Boolean).join(', ')) : ''}</small></span></div>`).join('')}</div>` : '<span class="hint">Nada na agenda.</span>'}
       </section>
       <section class="card"><header><h3>Ajustes de cadastro (${R.ajustes.length})</h3></header>
-        ${R.ajustes.length ? `<div class="checks">${R.ajustes.map((i) => `<div class="check ${i.ajusteFeito ? 'done' : ''}"><span class="txt"><b><a href="#" data-act="pdv-detail" data-cod="${esc(i.id)}">${esc(i.nomePdv || nomeCli(cliente(i.id)) || i.id)}</a></b><small>${[i.telefone && '📞 ' + i.telefone, i.horarioEntrega && '🕘 ' + i.horarioEntrega, i.obsCadastro].filter(Boolean).map(esc).join(' · ')}${i.ajusteFeito ? ' · feito no sistema' : ' · a fazer'}</small></span></div>`).join('')}</div>` : '<span class="hint">Nenhum ajuste no período.</span>'}
+        ${R.ajustes.length ? `<div class="checks">${R.ajustes.map((i) => `<div class="check ${i.ajusteFeito ? 'done' : ''}"><span class="txt"><b><a href="#" data-act="pdv-detail" data-cod="${esc(i.id)}">${esc(i.nomePdv || nomeCli(cliente(i.id)) || i.id)}</a></b><small>${[i.telefone && '📞 ' + i.telefone, i.lat != null && '📍 ' + llTxt(i), i.horarioEntrega && '🕘 ' + i.horarioEntrega, i.obsCadastro].filter(Boolean).map(esc).join(' · ')}${i.ajusteFeito ? ' · feito no sistema' : ' · a fazer'}</small></span></div>`).join('')}</div>` : '<span class="hint">Nenhum ajuste no período.</span>'}
       </section>
     </div>
 
