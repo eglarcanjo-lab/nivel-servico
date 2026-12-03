@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '42';
+const APP_VERSION = '43';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -551,7 +551,6 @@ function openVisita(id) {
     <div class="vtabs" role="tablist">${Object.entries(VTABS).map(([k, t]) => `<button type="button" role="tab" class="${k === tab ? 'on' : ''}" data-act="vtab" data-t="${k}">${t}<span class="dot" id="dot-${k}"></span></button>`).join('')}</div>
 
     <section class="vtab" data-t="exec" ${tab === 'exec' ? '' : 'hidden'}>
-      <div id="v-geo">${geoBlock(v.codigo)}</div>
       <fieldset class="ckset"><legend>Execução ${v.tipo === 'PROM' ? '(promotor)' : '(RN)'} <b id="v-pct" class="pct"></b></legend>
         <div class="ck-tools"><button type="button" class="sm" data-act="all-sim">Tudo Sim</button></div>
         ${v.itens.map((it, i) => `<div class="ck"><span>${esc(it.n)}</span><div class="seg3">${RESP.map((r) => `<label><input type="radio" name="it${i}" value="${r}" ${it.r === r ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></div>`).join('')}
