@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '40';
+const APP_VERSION = '41';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1016,6 +1016,15 @@ function prospPrevistos(set, d) {
   return Object.values(ult).filter((l) => dow(l.data) === dow(d) && l.data < d && l.data >= addDays(d, -35) && ['semresp', 'aguardando', 'respondido', 'validar'].includes(stProsp(l)[0]))
     .map((l) => Object.assign(Object.create(l), { _n: n[l.key] + 1 }));
 }
+/* marcação rápida do PDV na rota: ok (task validada / feito) ou nok (com motivo) — fica em notas, sincroniza */
+const marcaPdv = (cod, d) => S.notas.find((n) => n.id === `ess|${normCod(cod)}|${d}`) || null;
+function marcaBtns(cod, d, temTask) {
+  const m = marcaPdv(cod, d), st = m?.st || '';
+  return `<span class="marca">
+    <button type="button" class="sm mk ${st === 'ok' ? 'on ok' : ''}" data-act="ess-mark" data-cod="${esc(cod)}" data-d="${d}" data-v="ok" title="${temTask ? 'Task executada e validada no PDV' : 'PDV resolvido'}">✅ ${temTask ? 'Task validada' : 'OK'}</button>
+    <button type="button" class="sm mk ${st === 'nok' ? 'on nok' : ''}" data-act="ess-mark" data-cod="${esc(cod)}" data-d="${d}" data-v="nok" title="PDV fechado, recusou, sem condição…">❌ PDV NOK</button>
+  </span>${st === 'nok' && m.motivo ? `<small class="late nok-mot">NOK: ${esc(m.motivo)}</small>` : ''}`;
+}
 function essHtml(colabId, d, compacto, agendaId) {
   const L = essenciaisRN(colabId, d);
   if (!L) return '<span class="hint">Defina o Setor VDE deste RN em Cadastros para ver os PDVs essenciais.</span>';
@@ -1025,9 +1034,11 @@ function essHtml(colabId, d, compacto, agendaId) {
   const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O BI ainda não publicou os prospects deste dia (arquivo vai até ${fmtBR(ultProsp)}). "Previsto" = prospect do setor ainda em aberto, que o BI costuma replanejar no mesmo dia da semana da última tentativa; confirme importando o relatório do dia.</span>` : '';
   const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
   const comCod = L.filter((x) => x.cod), feitos = comCod.filter((x) => feito(x.cod)).length;
+  const nOk = comCod.filter((x) => marcaPdv(x.cod, d)?.st === 'ok').length, nNok = comCod.filter((x) => marcaPdv(x.cod, d)?.st === 'nok').length;
+  const resolvidos = comCod.filter((x) => feito(x.cod) || marcaPdv(x.cod, d)).length;
   const btn = (x) => (agendaId && x.cod ? `<button type="button" class="sm ${feito(x.cod) ? 'ghost' : 'primary'} ess-go" data-act="ess-visitar" data-agenda="${agendaId}" data-cod="${esc(x.cod)}">${feito(x.cod) ? 'Abrir' : 'Visitar ▶'}</button>` : '');
-  return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${feitos} visitado(s)${comCod.length > feitos ? ` · <b class="late">faltam ${comCod.length - feitos}</b>` : comCod.length ? ' · <b class="okc">todos visitados ✓</b>' : ''}</small></summary>
-    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${x.prosp._n ? `previsto · ${x.prosp._n}ª tentativa` : esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span>${btn(x)}</li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
+  return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${feitos} visitado(s)${nOk ? ` · <b class="okc">✅ ${nOk}</b>` : ''}${nNok ? ` · <b class="late">❌ ${nNok} NOK</b>` : ''}${comCod.length > resolvidos ? ` · <b class="late">faltam ${comCod.length - resolvidos}</b>` : comCod.length ? ' · <b class="okc">todos resolvidos ✓</b>' : ''}</small></summary>
+    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${x.prosp._n ? `previsto · ${x.prosp._n}ª tentativa` : esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) || marcaPdv(x.cod, d)?.st === 'ok' ? 'feito' : ''} ${marcaPdv(x.cod, d)?.st === 'nok' ? 'nok' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}${x.cod ? `<br>${marcaBtns(x.cod, d, x.tags.some((t) => t.cls === 'task'))}` : ''}</span>${btn(x)}</li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
     ${avisoProsp}${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
 }
 
@@ -1062,7 +1073,7 @@ function aFazerPdv(cod, d) {
 }
 function aFazerHtml(cod, d) {
   const L = aFazerPdv(cod, d);
-  return L.length ? `<div class="afazer"><b>⭐ O que fazer neste PDV</b>${L.map((x) => `<div class="etag ${x.cls}">${esc(x.t)}</div>`).join('')}</div>` : '';
+  return L.length ? `<div class="afazer"><b>⭐ O que fazer neste PDV</b>${L.map((x) => `<div class="etag ${x.cls}">${esc(x.t)}</div>`).join('')}<div id="mk-${esc(normCod(cod))}">${marcaBtns(cod, d, L.some((x) => x.cls === 'task'))}</div></div>` : '';
 }
 
 /* ---------- lista dos essenciais para mandar aos RNs (sem as tasks) ---------- */
@@ -3646,6 +3657,20 @@ const ACTIONS = {
   'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; if (b.dataset.st !== undefined) ui.taskSt = b.dataset.st; if (location.hash !== '#/clientes') location.hash = '#/clientes'; else render(); },
   'ess-visitar': (b) => { const a = S.agenda.find((x) => x.id === b.dataset.agenda); if (a) criarVisita(a, b.dataset.cod); },
   'abrir-sugestao': () => openSugestao(),
+  'ess-mark': async (b) => {
+    const cod = normCod(b.dataset.cod), d = b.dataset.d, v = b.dataset.v, id = `ess|${cod}|${d}`;
+    const n = S.notas.find((x) => x.id === id) || { id };
+    if (n.st === v) { n.st = ''; n.motivo = ''; }
+    else {
+      if (v === 'nok') { const m = prompt('Motivo do PDV NOK (opcional): fechado, recusou, sem responsável, sem material…', n.motivo || ''); if (m === null) return; n.motivo = m.trim(); }
+      else n.motivo = '';
+      n.st = v;
+    }
+    n.em = new Date().toISOString(); await save('notas', n);
+    toast(n.st === 'ok' ? '✅ Marcado' : n.st === 'nok' ? '❌ PDV NOK' : 'Desmarcado');
+    const box = $(`#mk-${cod}`);
+    if (dlg.open && box) box.innerHTML = marcaBtns(cod, d, /Task validada/.test(box.textContent)); else render();
+  },
   'abrir-lista-rns': () => openListaRNs(),
   'imp-varios': () => $('#varfile').click(),
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },

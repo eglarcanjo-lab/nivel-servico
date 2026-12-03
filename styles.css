@@ -639,3 +639,13 @@ button.ptag { border: 0; min-height: 0; height: auto; line-height: 1.4; cursor: 
 @media (max-width: 899px) { .nav a.dsk { display: none; } .nav a.mob { display: flex; } }
 a.mais-it { text-decoration: none; color: var(--text); }
 a.mais-it b { color: var(--text); }
+
+/* v41 — Task validada / PDV NOK */
+.marca { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.mk { min-height: 0; padding: 3px 8px; font-size: 12px; border-radius: 999px; }
+.mk.on.ok { background: #dcf5e7; color: #0f5d43; border-color: #9bd8b8; }
+.mk.on.nok { background: #fde4e4; color: #8a1c1c; border-color: #f0aaaa; }
+@media (prefers-color-scheme: dark) { .mk.on.ok { background: #12392b; color: #a6e6c8; } .mk.on.nok { background: #4a1d1d; color: #f8b4b4; } }
+.nok-mot { display: block; margin-top: 2px; }
+.pdvlist li.nok { opacity: .7; }
+.afazer .marca { margin-top: 6px; }
