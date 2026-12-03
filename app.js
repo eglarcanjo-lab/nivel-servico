@@ -6,7 +6,7 @@
    Dados ficam só no aparelho (IndexedDB). Backup em JSON, exportação em CSV.
    ========================================================================= */
 
-const APP_VERSION = '39';
+const APP_VERSION = '40';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -266,6 +266,7 @@ function viewHoje() {
       <a class="stat" href="#/pendencias"><b>${pend}</b><span>pendência(s) aberta(s)</span></a>
       <a class="stat ${atras ? 'warn' : ''}" href="#/pendencias" data-act="pend-tab" data-tab="planos"><b>${atras}</b><span>plano(s) de ação atrasado(s)</span></a>
     </div>
+    ${avisosHtml()}
     ${(() => { const ph = prospHoje(); if (!ph.length) return ''; const rns = [...new Set(ph.map(rnProsp))];
       return `<details class="prosp-hoje-d" ${ui.prospHojeOpen ? 'open' : ''}><summary class="prosp-hoje"><b>🎯 ${ph.length} prospect(s) hoje</b><span>${esc(rns.join(', '))} · KPI 12 Conversão Prospect</span><span class="go">Ver ▾</span></summary>
         <div class="prosp-hoje-lista">${[...ph].sort((a, b) => rnProsp(a).localeCompare(rnProsp(b)) || a.nome.localeCompare(b.nome)).map(prospCard).join('')}
@@ -328,7 +329,7 @@ function routeSection(a) {
       <div class="kpi"><b>${pend.filter((p) => !p.resolvida).length}</b><span>Pendências abertas</span><small>${pend.length} lançada(s)</small></div>
       <div class="kpi"><b>${(() => { const m = vs.map(npsMedia).filter((x) => x != null); return m.length ? (m.reduce((a, b) => a + b, 0) / m.length).toFixed(1) : '—'; })()}</b><span>NPS médio (1–5)</span><small>${vs.filter((v) => npsMedia(v) != null).length} respondido(s) · ${ct} possível CT</small></div>
     </div>
-    ${a.tipo === 'RN' && a.colabId ? essHtml(a.colabId, a.data, false) : ''}
+    ${a.tipo === 'RN' && a.colabId ? essHtml(a.colabId, a.data, false, a.id) : ''}
     <button class="primary wide" data-act="visita-add" data-agenda="${a.id}">+ Registrar PDV visitado</button>
     ${vs.length ? `<div class="vlist">${vs.map(visitCard).join('')}</div>` : '<div class="empty">Nenhum PDV registrado ainda.</div>'}`;
 }
@@ -545,6 +546,7 @@ function openVisita(id) {
   const i0 = info();
   const html = `<div class="vhead"><h2>${esc(v.nome)}</h2>
       <small>${esc(v.codigo)}${c ? ` · ${esc(c.bairro)} · ${esc(c.cidade)} · ${esc(c.categoria)}` : ''}${v.hora ? ' · ' + esc(v.hora) : ''} · ${esc(TIPOS[v.tipo])}</small>
+      ${aFazerHtml(v.codigo, v.data)}
       ${/^SEM-/i.test(v.codigo) ? `<div class="banner" style="margin:6px 0 0">Registrado sem código.<button type="button" class="sm" data-act="relink">Informar código</button></div>` : ''}</div>
     <div class="vtabs" role="tablist">${Object.entries(VTABS).map(([k, t]) => `<button type="button" role="tab" class="${k === tab ? 'on' : ''}" data-act="vtab" data-t="${k}">${t}<span class="dot" id="dot-${k}"></span></button>`).join('')}</div>
 
@@ -996,6 +998,7 @@ function essenciaisRN(colabId, d) {
     if (!mesmoSetor(x.rn, set) || x.okBI || x.ef1 || x.ef2 || prazoNC(x) < d) continue;
     if ([x.pl1, x.pl2, x.prox].includes(d) || diaDoCli(x.pdv, d)) add(x.pdv, nomeCli(cliente(x.pdv)) || x.nome, `👣 novo sem visita · prazo ${fmtBR(prazoNC(x))}`, 'semvisita');
   }
+  for (const k of coolersSemConexao(d)) if (mesmoSetor(k.setor, set) && coolerNoDia(k, d)) add(normCod(k.cliente), nomeCli(cliente(k.cliente)) || k.nome, '📶 cooler sem conexão', 'cooler');
   for (const l of prospLinhas()) if (l.data === d && mesmoSetor(l.setor, set)) { add('', l.nome, `🎯 prospect · ${stProsp(l)[1]}`, 'prosp'); m.get('p:' + l.nome).prosp = l; }
   // dia ainda não publicado pelo BI: prevê os prospects em aberto do setor nas cidades da rota do RN nesse dia
   if (d >= today() && !prospLinhas().some((l) => l.data === d)) for (const l of prospPrevistos(set, d)) { add('', l.nome, `🎯 prospect em aberto · previsto · ${l._n}ª tentativa (última ${fmtBR(l.data)})`, 'prosp'); m.get('p:' + l.nome).prosp = l; }
@@ -1013,7 +1016,7 @@ function prospPrevistos(set, d) {
   return Object.values(ult).filter((l) => dow(l.data) === dow(d) && l.data < d && l.data >= addDays(d, -35) && ['semresp', 'aguardando', 'respondido', 'validar'].includes(stProsp(l)[0]))
     .map((l) => Object.assign(Object.create(l), { _n: n[l.key] + 1 }));
 }
-function essHtml(colabId, d, compacto) {
+function essHtml(colabId, d, compacto, agendaId) {
   const L = essenciaisRN(colabId, d);
   if (!L) return '<span class="hint">Defina o Setor VDE deste RN em Cadastros para ver os PDVs essenciais.</span>';
   const feito = (cod) => cod && S.visitas.some((v) => v.codigo === cod && v.data === d);
@@ -1021,9 +1024,174 @@ function essHtml(colabId, d, compacto) {
   const ultProsp = prospLinhas().reduce((m, l) => (l.data > m ? l.data : m), '');
   const avisoProsp = S.config.prospects && d > ultProsp ? `<span class="hint">🎯 O BI ainda não publicou os prospects deste dia (arquivo vai até ${fmtBR(ultProsp)}). "Previsto" = prospect do setor ainda em aberto, que o BI costuma replanejar no mesmo dia da semana da última tentativa; confirme importando o relatório do dia.</span>` : '';
   const nTask = L.filter((x) => x.tags.some((t) => t.cls === 'task')).length;
-  return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${L.filter((x) => feito(x.cod)).length} visitado(s)</small></summary>
-    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${x.prosp._n ? `previsto · ${x.prosp._n}ª tentativa` : esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span></li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
+  const comCod = L.filter((x) => x.cod), feitos = comCod.filter((x) => feito(x.cod)).length;
+  const btn = (x) => (agendaId && x.cod ? `<button type="button" class="sm ${feito(x.cod) ? 'ghost' : 'primary'} ess-go" data-act="ess-visitar" data-agenda="${agendaId}" data-cod="${esc(x.cod)}">${feito(x.cod) ? 'Abrir' : 'Visitar ▶'}</button>` : '');
+  return `<details class="ess" ${compacto ? '' : 'open'}><summary><b>⭐ PDVs essenciais · ${L.length}</b> <small class="muted">${nTask} com task · ${feitos} visitado(s)${comCod.length > feitos ? ` · <b class="late">faltam ${comCod.length - feitos}</b>` : comCod.length ? ' · <b class="okc">todos visitados ✓</b>' : ''}</small></summary>
+    ${L.length ? `<ul class="pdvlist">${L.map((x) => x.prosp ? `<li class="pli"><details><summary><code>🎯</code> <b>${esc(x.nome)}</b> <small class="etag prosp">${x.prosp._n ? `previsto · ${x.prosp._n}ª tentativa` : esc(stProsp(x.prosp)[1])}</small> <small class="muted">toque p/ detalhes</small></summary>${prospCard(x.prosp)}</details></li>` : `<li class="${feito(x.cod) ? 'feito' : ''}">${x.cod ? `<code>${esc(x.cod)}</code>` : '<code>—</code>'}<span>${x.cod ? `<a href="#" data-act="pdv-detail" data-cod="${esc(x.cod)}">${esc(x.nome)}</a>` : esc(x.nome)}${feito(x.cod) ? ' ✓' : ''}<br>${x.tags.map((t) => `<small class="etag ${t.cls}">${esc(t.t)}</small>`).join(' ')}</span>${btn(x)}</li>`).join('')}</ul>` : '<span class="hint">Nenhum PDV essencial neste dia.</span>'}
     ${avisoProsp}${fontes.length ? `<span class="hint">Sem dados de: ${fontes.join(', ')} (Cadastros → Importações).</span>` : ''}</details>`;
+}
+
+/* =========================================================================
+   ROTA GUIADA (v40): coolers nos essenciais, o que fazer no PDV, lista p/ RNs,
+   sugestão de RN por dia, importar tudo de uma vez, avisos de prazo, menu "Mais"
+   ========================================================================= */
+const mesObj = (d) => { const k = d.slice(0, 7), y = +k.slice(0, 4), m = +k.slice(5, 7); return { k, ini: `${k}-01`, fim: iso(new Date(y, m, 0)) }; };
+/* coolers do KPI 14 ainda sem conexão no mês do dia d */
+function coolersSemConexao(d) {
+  const K = coolersKPI(), m = mesObj(d);
+  return K.lista.filter((c) => !c.off && instaladoNoMes(c, m) && !conectou(c, m.k));
+}
+const coolerNoDia = (c, d) => c.prox === d || c.dia === DIA_VDE[dow(d)] || diaDoCli(c.cliente, d);
+
+/* o que fazer num PDV (para a tela da visita e para a lista do RN) */
+function aFazerPdv(cod, d) {
+  cod = normCod(cod); const out = [];
+  const c = cliente(cod), T = triDe(d);
+  const vistos = new Set();
+  for (const t of tasksLista()) {
+    if (t.pdv !== cod || t.st !== 'open' || t.cp || (t.dv && t.dv < addDays(d, -7))) continue;
+    const k = `${t.cl}|${t.tx}`; if (vistos.has(k)) continue; vistos.add(k);
+    out.push({ cls: 'task', t: `📋 ${t.cl}: ${_tx(t.tx) || 'task de execução'}` });
+  }
+  for (const t of tasksLista()) if (t.pdv === cod && t.st === 'invalid' && t.dv >= addDays(d, -14)) { out.push({ cls: 'semvisita', t: `⚠️ Task ${t.cl} veio INVALID em ${fmtBR(t.dv)}${_tx(t.ju) ? ' (' + _tx(t.ju) + ')' : ''}: refazer certo` }); break; }
+  if (c && !String(c.ultimaCompra || '').trim()) { const cad = brToIso(c.dataCadastro); if (cad >= T.de && cad <= T.ate) out.push({ cls: 'semcompra', t: `🆕 Novo cadastro (${fmtBR(cad)}) ainda sem compra: puxar o 1º pedido` }); }
+  const nc = (S.config.planCad?.lista || []).find((x) => x.pdv === cod && !x.okBI && !x.ef1 && !x.ef2 && prazoNC(x) >= d);
+  if (nc) out.push({ cls: 'semvisita', t: `👣 Novo cadastro sem visita: esta visita conta no KPI 3 se o RN registrar até ${fmtBR(prazoNC(nc))}` });
+  for (const k of coolersSemConexao(d).filter((k) => normCod(k.cliente) === cod)) out.push({ cls: 'cooler', t: `📶 Cooler ${String(k.descricao || '').split(',').slice(0, 3).join(' ')}${k.serie ? ' · série ' + k.serie : ''} sem conexão em ${mesAno(d)}: conferir tomada/sensor e abrir o app do cooler` });
+  return out;
+}
+function aFazerHtml(cod, d) {
+  const L = aFazerPdv(cod, d);
+  return L.length ? `<div class="afazer"><b>⭐ O que fazer neste PDV</b>${L.map((x) => `<div class="etag ${x.cls}">${esc(x.t)}</div>`).join('')}</div>` : '';
+}
+
+/* ---------- lista dos essenciais para mandar aos RNs (sem as tasks) ---------- */
+function txtRN(rn, d) {
+  const L = (essenciaisRN(rn.id, d) || []).map((x) => ({ ...x, tags: x.tags.filter((t) => t.cls !== 'task') })).filter((x) => x.tags.length);
+  if (!L.length) return '';
+  const sec = (cls, titulo, linha) => { const xs = L.filter((x) => x.tags.some((t) => t.cls === cls)); return xs.length ? `\n${titulo} (${xs.length})\n${xs.map(linha).join('\n')}\n` : ''; };
+  const pl = (x) => { const l = x.prosp; if (!l) return `• ${x.nome}`; const h = l.horario && !/nao disponivel/i.test(l.horario) ? ` · funciona ${l.horario}` : ''; return `• ${l.nome}${l._n ? ` (${l._n}ª tentativa)` : ''}\n   ${l.end || ''}${l.tel ? ' · ' + l.tel : ''}${h}`; };
+  const cl = (x) => `• ${x.cod} ${x.nome}`;
+  const nc = (x) => { const t = x.tags.find((t) => t.cls === 'semvisita'); return `• ${x.cod} ${x.nome}${t ? ' · ' + t.t.replace(/^👣 novo sem visita · /, '') : ''}`; };
+  const co = (x) => { const ks = coolersSemConexao(d).filter((k) => normCod(k.cliente) === x.cod); return `• ${x.cod} ${x.nome}${ks.length ? ' · ' + ks.map((k) => k.descricao || k.serie).join(', ') : ''}`; };
+  return `*${rn.nome} · Setor ${rn.setor} · ${DIAS[dow(d)]} ${fmtBR(d)}*\nPDVs prioritários do dia:\n`
+    + sec('prosp', '🎯 PROSPECTS — visitar e cadastrar', pl)
+    + sec('semcompra', '🆕 NOVOS SEM COMPRA — puxar o 1º pedido', cl)
+    + sec('semvisita', '👣 NOVOS SEM VISITA — registrar a visita no prazo (KPI 3)', nc)
+    + sec('cooler', '📶 COOLERS SEM CONEXÃO — conferir tomada/sensor', co);
+}
+function proxDiaUtil(d) { let x = addDays(d, 1); for (let i = 0; i < 10 && (dow(x) > 5 || folgaGeral(x)); i++) x = addDays(x, 1); return x; }
+function openListaRNs(d) {
+  d = d || proxDiaUtil(today());
+  const rns = colabs('RN').filter((r) => r.setor && r.ativo !== false);
+  const blocos = rns.map((r) => ({ r, txt: folgaDe(d, r.id) ? '' : txtRN(r, d) })).filter((b) => b.txt);
+  openDialog(`<h2>📄 Lista para os RNs</h2>
+    <label>Dia<input type="date" id="lrn-d" value="${d}"></label>
+    <span class="hint">Prospects, novos sem compra, novos sem visita e coolers sem conexão de cada RN no dia (sem as tasks). Copie e cole no WhatsApp de cada um, ou baixe tudo em .txt.</span>
+    ${blocos.length ? blocos.map((b, i) => `<div class="lrn"><div class="lrn-h"><b>${esc(b.r.nome)}</b><button type="button" class="sm" data-act="lrn-copiar" data-i="${i}">Copiar</button></div><pre id="lrn-${i}">${esc(b.txt)}</pre></div>`).join('') : '<span class="hint">Nenhum PDV prioritário para os RNs neste dia.</span>'}
+    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Fechar</button>${blocos.length ? `<button type="button" class="primary" data-act="lrn-baixar" data-d="${d}">Baixar .txt</button>` : ''}</div>`, {
+    onOpen(f) { $('#lrn-d', f).addEventListener('change', (e) => { if (e.target.value) { closeDialog(); openListaRNs(e.target.value); } }); },
+    onSubmit() { return false; },
+    actions: {
+      'lrn-copiar': async (b) => { const t = $(`#lrn-${b.dataset.i}`).textContent; try { await navigator.clipboard.writeText(t); toast('Copiado: cole no WhatsApp do RN'); } catch { const r = document.createRange(); r.selectNodeContents($(`#lrn-${b.dataset.i}`)); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Texto selecionado: copie'); } },
+      'lrn-baixar': () => {
+        const txt = blocos.map((b) => b.txt).join('\n————————————\n\n');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+        a.download = `prioritarios-RNs-${d}.txt`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      },
+    },
+  });
+}
+
+/* ---------- sugestão de qual RN acompanhar em cada dia ---------- */
+function sugestaoRN(d) {
+  const m = mesObj(d), cob = cobertura(m.ini, m.fim), w = dow(d);
+  return colabs('RN').filter((r) => r.setor && r.ativo !== false && !folgaDe(d, r.id)).map((r) => {
+    const L = essenciaisRN(r.id, d) || [];
+    const n = (cls) => L.filter((x) => x.tags.some((t) => t.cls === cls)).length;
+    const c = cob.find((x) => x.c.id === r.id), coberto = c?.semana?.[w - 1]?.st === 'ok';
+    const kpi = n('prosp') * 3 + n('semvisita') * 3 + n('semcompra') * 2 + n('cooler') * 2 + n('task');
+    const ultima = S.visitas.filter((v) => v.colabId === r.id && v.tipo === 'RN').map((v) => v.data).sort().pop() || '';
+    return { r, L, kpi: kpi + (coberto ? 0 : 6), coberto, ultima, cont: { prosp: n('prosp'), semvisita: n('semvisita'), semcompra: n('semcompra'), cooler: n('cooler'), task: n('task') } };
+  }).filter((x) => x.L.length || !x.coberto).sort((a, b) => b.kpi - a.kpi);
+}
+function openSugestao() {
+  const w = ui.week, dias = [1, 2, 3, 4, 5].map((i) => addDays(w, i - 1)).filter((d) => d >= today() && !folgaGeral(d));
+  const linha = (s, d) => `<button type="button" class="item" data-act="sug-usar" data-d="${d}" data-c="${s.r.id}"><span class="main"><b>${esc(s.r.nome)} <small class="muted">setor ${esc(s.r.setor)}</small></b>
+      <small>${[s.cont.prosp && `🎯 ${s.cont.prosp} prospect`, s.cont.semvisita && `👣 ${s.cont.semvisita} novo s/ visita`, s.cont.semcompra && `🆕 ${s.cont.semcompra} novo s/ compra`, s.cont.cooler && `📶 ${s.cont.cooler} cooler`, s.cont.task && `📋 ${s.cont.task} c/ task`].filter(Boolean).join(' · ') || 'sem essenciais'}</small>
+      <small class="${s.coberto ? 'muted' : 'late'}">${s.coberto ? `✓ ${DIAS[dow(d)]} já coberta no mês` : `${DIAS[dow(d)]} ainda não coberta no mês`}${s.ultima ? ` · último acomp. ${fmtBR(s.ultima)}` : ' · nunca acompanhado'}</small></span><span class="icons">＋</span></button>`;
+  openDialog(`<h2>💡 Com qual RN ir em cada dia</h2>
+    <span class="hint">Ordem = peso nos KPIs (prospect e novo sem visita pesam mais, depois novo sem compra e cooler, depois tasks) + dia da semana da rota que você ainda não cobriu no mês. Toque para pôr na agenda.</span>
+    ${dias.length ? dias.map((d) => { const S3 = sugestaoRN(d).slice(0, 3); const ja = S.agenda.filter((a) => a.data === d && a.tipo === 'RN').map((a) => colabNome(a.colabId));
+      return `<h3 class="sec">${DIAS[dow(d)]} ${fmtBR(d)}${ja.length ? ` <small class="muted">· já marcado: ${esc(ja.join(', '))}</small>` : ''}</h3>${S3.length ? `<div class="list">${S3.map((s) => linha(s, d)).join('')}</div>` : '<span class="hint">Sem sugestão (cadastre o setor dos RNs ou importe os relatórios).</span>'}`; }).join('') : '<span class="hint">Nenhum dia útil restante nesta semana. Avance a semana na agenda.</span>'}
+    <div class="dlg-actions"><span class="sp"></span><button type="button" class="ghost" data-act="close">Fechar</button></div>`, {
+    onSubmit() { return false; },
+    actions: { 'sug-usar': (b) => { closeDialog(); openEntry({ data: b.dataset.d, tipo: 'RN', colabId: b.dataset.c, turno: 'M' }); } },
+  });
+}
+
+/* ---------- importar vários relatórios de uma vez (reconhece pelo cabeçalho) ---------- */
+async function tipoArquivo(file) {
+  let rows;
+  try {
+    if (/\.csv$/i.test(file.name)) {
+      const b = await file.slice(0, 20000).arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
+      rows = t.split(/\r?\n/).slice(0, 15).map((l) => l.split(/[;,]/));
+    } else rows = (await lerXlsx(file)).slice(0, 15);
+  } catch { return ''; }
+  const h = ' ' + rows.flat().map((c) => norm(c)).join(' | ') + ' ';
+  if (h.includes('effectiveness result')) return 'tasks';
+  if (h.includes('primeira visita planejada')) return 'nc';
+  if (h.includes('nome do pdv') && h.includes('prospect')) return 'prosp';
+  if (h.includes('equipamento de conectividade') || h.includes('ultima conexao')) return 'coolers';
+  if (h.includes('nro comodato')) return 'comod';
+  if (h.includes('status do pdv') || h.includes('setor vde')) return 'base';
+  return '';
+}
+const IMPORTADORES = { tasks: ['Tasks', (f) => importTasks(f)], prosp: ['Prospects', (f) => importProspects(f)], nc: ['Novos cadastros (KPI 3)', (f) => importPlanCad(f)],
+  coolers: ['Planificador de coolers', (f) => importPlanCoolers(f)], comod: ['Comodatos', (f) => importComodatos(f)], base: ['Base de clientes', (f) => importBase(f)] };
+async function importarVarios(files) {
+  const lst = [];
+  for (const f of files) lst.push({ f, tipo: await tipoArquivo(f) });
+  const nao = lst.filter((x) => !x.tipo);
+  if (!confirm(`${lst.filter((x) => x.tipo).map((x) => `✓ ${x.f.name} → ${IMPORTADORES[x.tipo][0]}`).join('\n')}${nao.length ? `\n\nNão reconhecidos (ignorados):\n${nao.map((x) => '✗ ' + x.f.name).join('\n')}` : ''}\n\nImportar?`)) return;
+  // base primeiro (os outros usam a base para nomes/dias), depois o resto
+  const ordem = ['base', 'comod', 'coolers', 'nc', 'prosp', 'tasks'];
+  for (const x of lst.filter((x) => x.tipo).sort((a, b) => ordem.indexOf(a.tipo) - ordem.indexOf(b.tipo))) await IMPORTADORES[x.tipo][1](x.f);
+}
+
+/* ---------- avisos de prazo (tela Hoje) ---------- */
+function avisosPrazo() {
+  const d = today(), amanha = addDays(d, 1), av = [];
+  const nc = (S.config.planCad?.lista || []).filter((x) => !x.okBI && !x.ef1 && !x.ef2 && !semSetor(x) && [d, amanha].includes(prazoNC(x)));
+  if (nc.length) av.push({ ico: '👣', t: `${nc.length} novo(s) cadastro(s) vencem o prazo de 15 dias ${nc.some((x) => prazoNC(x) === d) ? 'hoje/amanhã' : 'amanhã'} sem visita (KPI 3)`, s: [...new Set(nc.map((x) => rnDoSetorNum(x.rn)?.nome || 'Setor ' + x.rn))].join(', '), href: '#/clientes', act: 'cli-tab', t2: 'ncv' });
+  const pl = S.planos.filter((p) => !p.feito && p.prazo && [d, amanha].includes(p.prazo));
+  if (pl.length) av.push({ ico: '📝', t: `${pl.length} plano(s) de ação com entrega ${pl.some((p) => p.prazo === d) ? 'hoje' : 'amanhã'}`, s: pl.slice(0, 3).map((p) => p.acao).join(' · '), href: '#/pendencias', act: 'pend-tab', tab: 'planos' });
+  const inv = tasksLista().filter((t) => t.st === 'invalid' && t.dv >= addDays(d, -7));
+  if (inv.length) { const por = {}; for (const t of inv) { const n = rnTask(t).nome; por[n] = (por[n] || 0) + 1; }
+    av.push({ ico: '⚠️', t: `${inv.length} task(s) INVALID nos últimos 7 dias`, s: Object.entries(por).sort((a, b) => b[1] - a[1]).map(([n, q]) => `${n}: ${q}`).join(' · '), href: '#/clientes', act: 'cli-tab', t2: 'tasks', st: 'invalid' }); }
+  const m = mesObj(d), fimMes = diasEntre(d, m.fim);
+  if (fimMes <= 7 && fimMes >= 0) { const sc = coolersSemConexao(d).length; if (sc) av.push({ ico: '📶', t: `${sc} cooler(s) sem conexão e faltam ${fimMes} dia(s) para fechar o mês (KPI 14)`, s: '', href: '#/clientes', act: 'cli-tab', t2: 'conect' }); }
+  const imp = [S.config.tasks && S.config.tasks.em.slice(0, 10) < d && 'Tasks', S.config.prospects && S.config.prospects.em.slice(0, 10) < d && 'Prospect'].filter(Boolean);
+  if (imp.length && dow(d) <= 5) av.push({ ico: '📥', t: `Importar os relatórios de hoje: ${imp.join(', ')}`, s: 'Cadastros → Importar arquivos do dia (pode selecionar todos de uma vez)', href: '#/cadastros' });
+  return av;
+}
+function avisosHtml() {
+  const av = avisosPrazo(); if (!av.length) return '';
+  return `<div class="avisos">${av.map((a) => `<a class="aviso" href="${a.href}" ${a.act ? `data-act="${a.act}"` : ''} ${a.t2 ? `data-t="${a.t2}"` : ''} ${a.tab ? `data-tab="${a.tab}"` : ''} ${a.st ? `data-st="${a.st}"` : ''}><span class="ai">${a.ico}</span><span><b>${esc(a.t)}</b>${a.s ? `<small>${esc(a.s)}</small>` : ''}</span></a>`).join('')}</div>`;
+}
+
+/* ---------- menu "Mais" (celular) ---------- */
+function viewMais() {
+  const it = (h, ico, t, s) => `<a class="item mais-it" href="${h}"><span class="ico">${ico}</span><span class="main"><b>${t}</b><small>${s}</small></span><span class="icons">›</span></a>`;
+  const pend = S.pendencias.filter((p) => !p.resolvida).length;
+  return `<h1>Mais</h1><div class="list">
+    ${it('#/pendencias', '⚠️', 'Pendências', `${pend} aberta(s) · planos de ação · materiais`)}
+    ${it('#/relatorio', '📊', 'Relatório', 'NPS, cobertura dos RNs, execução, minhas visitas')}
+    ${it('#/promotores', '🛒', 'Promotores', 'Agenda e base de PDVs dos promotores')}
+    ${it('#/cadastros', '⚙️', 'Cadastros', 'Importações, RNs, nuvem, feriados, listas')}
+  </div>`;
 }
 
 /* =========================================================================
@@ -1045,7 +1213,7 @@ function viewAgenda() {
   const w = ui.week, fim = addDays(w, 6);
   const ents = S.agenda.filter((a) => a.data >= w && a.data <= fim);
   const days = DIAS_SEMANA.map((i) => addDays(w, i - 1));
-  return weekNav(`<button class="primary" data-act="new-entry" data-date="${today() >= w && today() <= fim ? today() : w}">+ Novo</button>`, false)
+  return weekNav(`<button class="ghost" data-act="abrir-sugestao" title="Com qual RN ir em cada dia">💡 Sugestão</button><button class="ghost" data-act="abrir-lista-rns" title="Lista de PDVs prioritários para mandar aos RNs">📄 Lista RNs</button><button class="primary" data-act="new-entry" data-date="${today() >= w && today() <= fim ? today() : w}">+ Novo</button>`, false)
     + `<div class="week">${days.map((d) => dayCard(d, ents.filter((a) => a.data === d))).join('')}</div>`;
 }
 
@@ -1728,6 +1896,8 @@ function viewCadastros() {
     ${cardNuvem()}
     <section class="card imports">
       <header><h3>📥 Importações</h3></header>
+      <div class="imp destaque"><div><b>📥 Importar arquivos do dia</b><small>Selecione vários de uma vez (Tasks, Prospect, Base, Planificadores, Comodatos): o app reconhece cada um</small></div>
+        <button class="primary" data-act="imp-varios">Selecionar arquivos</button><input type="file" id="varfile" accept=".xlsx,.csv" multiple hidden></div>
       <div class="imp"><div><b>Base de clientes</b><small>CSV "BASE DE CLIENTES" do sistema · ${bi ? `${S.clientes.length} ativos · ${new Date(bi.em).toLocaleDateString('pt-BR')}` : 'ainda não importada'}</small></div>
         <button class="primary" data-act="base-import">Importar</button><input type="file" id="basefile" accept=".csv" hidden></div>
       <div class="imp"><div><b>Prospects · KPI 12</b><small>XLSX do BI de Prospecção · ${S.config.prospects ? `${S.config.prospects.linhas.length} visitas · ${new Date(S.config.prospects.em).toLocaleDateString('pt-BR')}` : 'ainda não importado'}</small></div>
@@ -3344,7 +3514,7 @@ async function exportClientesCSV() {
 /* =========================================================================
    ROTEAMENTO E EVENTOS
    ========================================================================= */
-const ROUTES = { hoje: viewHoje, agenda: viewAgenda, pendencias: viewPendencias, relatorio: viewRelatorio, clientes: viewClientes, promotores: viewPromotores, cadastros: viewCadastros };
+const ROUTES = { mais: viewMais, hoje: viewHoje, agenda: viewAgenda, pendencias: viewPendencias, relatorio: viewRelatorio, clientes: viewClientes, promotores: viewPromotores, cadastros: viewCadastros };
 function route() {
   const [name, id] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
   return { name: name || 'hoje', id };
@@ -3353,7 +3523,8 @@ function route() {
 function render() {
   const r = route();
   const nav = r.name === 'dia' ? 'hoje' : (ROUTES[r.name] ? r.name : 'hoje');
-  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.r === nav));
+  const grupoMais = ['mais', 'pendencias', 'relatorio', 'promotores', 'cadastros'];
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.r === nav || (a.dataset.r === 'mais' && grupoMais.includes(nav))));
   const y = window.scrollY, same = render.last === location.hash;
   $('#view').innerHTML = r.name === 'dia' ? viewDia(r.id) : (ROUTES[r.name] || viewHoje)();
   render.last = location.hash;
@@ -3472,7 +3643,11 @@ const ACTIONS = {
   'nv-entrar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || !p) { toast('Informe e-mail e senha'); return; } try { await nuvemEntrar(e, p, false); render(); } catch (err) { alert('Não foi possível entrar: ' + err.message); } },
   'nv-criar': async () => { const e = $('#nv-email').value.trim(), p = $('#nv-senha').value; if (!e || p.length < 6) { toast('E-mail e senha com 6+ caracteres'); return; } try { await nuvemEntrar(e, p, true); render(); } catch (err) { alert('Não foi possível criar a conta: ' + err.message); } },
   'nv-sync': () => sincronizar(true),
-  'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; render(); },
+  'cli-tab': (b) => { ui.cliTab = b.dataset.t; ui.cliRN = ''; if (b.dataset.st !== undefined) ui.taskSt = b.dataset.st; if (location.hash !== '#/clientes') location.hash = '#/clientes'; else render(); },
+  'ess-visitar': (b) => { const a = S.agenda.find((x) => x.id === b.dataset.agenda); if (a) criarVisita(a, b.dataset.cod); },
+  'abrir-sugestao': () => openSugestao(),
+  'abrir-lista-rns': () => openListaRNs(),
+  'imp-varios': () => $('#varfile').click(),
   'cli-vde': (b) => { ui.cliVde = b.dataset.v; render(); },
   'folga-dia': (b) => openFolgaDia(b.dataset.d),
   'folga-del': async (b) => {
@@ -3583,6 +3758,7 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'planfile' && t.files[0]) { importPlanCoolers(t.files[0]); t.value = ''; return; }
   if (t.id === 'ncfile' && t.files[0]) { importPlanCad(t.files[0]); t.value = ''; return; }
   if (t.id === 'taskfile' && t.files[0]) { importTasks(t.files[0]); t.value = ''; return; }
+  if (t.id === 'varfile' && t.files.length) { const fs = [...t.files]; t.value = ''; importarVarios(fs); return; }
   if (t.id === 'task-dia') { ui.taskDia = t.value; render(); return; }
   if (t.dataset.nc) {
     const id = `nc|${t.dataset.nc}`, n = S.notas.find((x) => x.id === id) || { id };

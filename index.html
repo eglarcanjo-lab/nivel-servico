@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="NS">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="format-detection" content="telephone=no">
-  <link rel="stylesheet" href="styles.css?v=39">
+  <link rel="stylesheet" href="styles.css?v=40">
 </head>
 <body>
   <header class="top">
@@ -21,11 +21,12 @@
     <nav class="nav" id="nav">
       <a href="#/hoje" data-r="hoje"><span class="ico">▶️</span><span>Hoje</span></a>
       <a href="#/agenda" data-r="agenda"><span class="ico">📅</span><span>Agenda</span></a>
-      <a href="#/pendencias" data-r="pendencias"><span class="ico">⚠️</span><span>Pendências</span></a>
-      <a href="#/relatorio" data-r="relatorio"><span class="ico">📊</span><span>Relatório</span></a>
+      <a href="#/pendencias" data-r="pendencias" class="dsk"><span class="ico">⚠️</span><span>Pendências</span></a>
+      <a href="#/relatorio" data-r="relatorio" class="dsk"><span class="ico">📊</span><span>Relatório</span></a>
       <a href="#/clientes" data-r="clientes"><span class="ico">🎯</span><span>SPO</span></a>
-      <a href="#/promotores" data-r="promotores"><span class="ico">🛒</span><span>Promotores</span></a>
-      <a href="#/cadastros" data-r="cadastros"><span class="ico">⚙️</span><span>Cadastros</span></a>
+      <a href="#/promotores" data-r="promotores" class="dsk"><span class="ico">🛒</span><span>Promotores</span></a>
+      <a href="#/cadastros" data-r="cadastros" class="dsk"><span class="ico">⚙️</span><span>Cadastros</span></a>
+      <a href="#/mais" data-r="mais" class="mob"><span class="ico">☰</span><span>Mais</span></a>
     </nav>
     <button class="sync" id="sync" data-act="ir-nuvem" hidden aria-label="Nuvem"></button>
     <span class="net" id="net" title="Status da conexão"></span>
@@ -35,6 +36,6 @@
   <dialog id="dlg"><form id="dlgform" novalidate></form></dialog>
   <dialog id="viewer" aria-label="Foto"><img alt="Foto ampliada"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=39"></script>
+  <script src="app.js?v=40"></script>
 </body>
 </html>

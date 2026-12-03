@@ -616,3 +616,26 @@ button.ptag { border: 0; min-height: 0; height: auto; line-height: 1.4; cursor: 
 .banner.ios > span { flex: 1; }
 .ios-share { display: inline-block; transform: rotate(-90deg); }
 @media (display-mode: standalone) { .top { padding-top: max(env(safe-area-inset-top), 0px); } body { padding-bottom: env(safe-area-inset-bottom); } }
+
+/* v40 — rota guiada, lista p/ RNs, sugestão, avisos, menu Mais */
+.etag.cooler { background: #ede4ff; border-color: #cdb8fb; color: #4c1d95; }
+@media (prefers-color-scheme: dark) { .etag.cooler { background: #2e2350; color: #d6c6ff; border-color: #463874; } }
+.ess-go { align-self: center; white-space: nowrap; }
+.ess .pdvlist li { align-items: center; }
+.afazer { display: grid; gap: 4px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-soft); }
+.afazer > b { font-size: 13px; }
+.afazer .etag { display: block; border-radius: 8px; font-size: 12.5px; padding: 4px 8px; margin: 0; }
+.lrn { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+.lrn-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lrn pre { white-space: pre-wrap; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 6px 0 0; max-height: 220px; overflow: auto; }
+.avisos { display: grid; gap: 8px; margin-top: 12px; }
+.aviso { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; }
+.aviso .ai { font-size: 20px; line-height: 1.2; }
+.aviso small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.imp.destaque { border: 1px dashed var(--accent); border-radius: 10px; padding: 8px 10px; background: var(--accent-soft); }
+.tb-actions { flex-wrap: wrap; }
+.mais-it .ico { font-size: 22px; width: 32px; text-align: center; }
+.nav a.mob { display: none; }
+@media (max-width: 899px) { .nav a.dsk { display: none; } .nav a.mob { display: flex; } }
+a.mais-it { text-decoration: none; color: var(--text); }
+a.mais-it b { color: var(--text); }
