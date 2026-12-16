@@ -1,7 +1,7 @@
 // Service worker: o app abre e funciona sem internet.
 // Cada versão nova muda o nome do CACHE: o aparelho baixa tudo de novo e o app recarrega uma vez
 // (também apaga o cache do app anterior).
-const CACHE = 'nsx-v50';
+const CACHE = 'nsx-v51';
 const ASSETS = ['./', 'index.html', 'styles.css', 'catalogo.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

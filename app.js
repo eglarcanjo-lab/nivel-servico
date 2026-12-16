@@ -6,7 +6,7 @@
    Base: relatório "consulta-pedidos" (CSV) importado no aparelho e enviado
    para a nuvem (mesma conta e mesma base do app anterior).
    ========================================================================= */
-const APP_VERSION = '50';
+const APP_VERSION = '51';
 const TAMANHOS = ['600', '300', '1L'];
 const ROTULO_TAM = { 600: '600', 300: '300', '1L': '1 L' };
 const DIAS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'];
@@ -299,12 +299,17 @@ function viewConta() {
   const m = S.pedidos?.meta;
   return `<section class="card">
       <h2>Conta e nuvem</h2>
-      ${n.refresh_token ? `<p>Conectado como <b>${esc(n.email || '')}</b>.</p>
+      ${n.refresh_token && S.trocarSenha ? `<p>Conectado como <b>${esc(n.email || '')}</b>. Defina a nova senha:</p>
+        <form id="novasenha" class="login"><input type="password" name="senha" placeholder="nova senha (mín. 6)" autocomplete="new-password" minlength="6" required>
+        <input type="password" name="senha2" placeholder="repita a nova senha" autocomplete="new-password" minlength="6" required><button class="pri">Salvar senha</button></form>`
+      : n.refresh_token ? `<p>Conectado como <b>${esc(n.email || '')}</b>.</p>
         <p class="muted">${sync.erro ? 'Último erro: ' + esc(sync.erro) : sync.ultimo ? 'Sincronizado ' + dataHoraBR(sync.ultimo) : 'Ainda não sincronizou nesta abertura.'}</p>
         <button data-act="sync">Sincronizar agora</button> <button class="sm" data-act="sair">Sair</button>`
       : `<p>Entre com a mesma conta do app anterior para receber a base e as faixas marcadas em todos os aparelhos.</p>
         <form id="login" class="login"><input type="email" name="email" placeholder="e-mail" autocomplete="username" required>
-        <input type="password" name="senha" placeholder="senha" autocomplete="current-password" required><button class="pri">Entrar</button></form>`}
+        <input type="password" name="senha" placeholder="senha" autocomplete="current-password" required><button class="pri">Entrar</button></form>
+        <p><button type="button" class="sm" data-act="esqueci">Esqueci a senha</button></p>
+        <p class="hint">Não lembra o e-mail? Abra o app no celular ou no PC onde você já usava o app anterior: ele entra sozinho e mostra aqui o e-mail da conta.</p>`}
     </section>
     <section class="card">
       <h2>Base de pedidos</h2>
@@ -438,6 +443,30 @@ async function entrar(email, senha) {
   S.config.syncDesde = ''; await salvarConfig();
   await sincronizar(); render();
 }
+async function esqueciSenha() {
+  const email = (prompt('Digite o e-mail da conta. Chega um link para criar uma senha nova.', $('#login [name=email]')?.value || '') || '').trim();
+  if (!email) return;
+  try {
+    await authFetch('/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email });
+    alert(`Se ${email} tiver conta, chega um e-mail em instantes (veja também o spam).\nAbra o link NESTE aparelho: o app abre já conectado para você criar a senha nova.`);
+  } catch (e) { alert('Não foi possível enviar: ' + e.message); }
+}
+async function salvarNovaSenha(senha) {
+  await api('/auth/v1/user', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: senha }) });
+  S.trocarSenha = false;
+}
+/* volta do link do e-mail (recuperação de senha ou confirmação): #access_token=...&refresh_token=...&type=recovery */
+async function lerLinkDoEmail() {
+  const h = location.hash.replace(/^#/, '');
+  if (!/(^|&)(access_token|error)=/.test(h)) return;
+  const p = new URLSearchParams(h);
+  history.replaceState(null, '', location.pathname + '#/conta');
+  if (p.get('error')) { setTimeout(() => alert('O link do e-mail não vale mais (' + (p.get('error_description') || p.get('error')).replace(/\+/g, ' ') + '). Peça outro em "Esqueci a senha".'), 300); return; }
+  await guardarSessao({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: Number(p.get('expires_in')) || 3600 });
+  try { const u = await (await api('/auth/v1/user')).json(); Object.assign(nv(), { user_id: u.id, email: u.email }); await salvarConfig(); } catch {}
+  S.config.syncDesde = ''; await salvarConfig();
+  if (p.get('type') === 'recovery') S.trocarSenha = true;
+}
 async function sair() {
   if (!confirm('Sair da conta neste aparelho? Os dados continuam salvos aqui e na nuvem.')) return;
   try { await api('/auth/v1/logout', { method: 'POST' }); } catch {}
@@ -481,6 +510,7 @@ document.addEventListener('click', async (e) => {
   else if (act === 'compartilhar') compartilhar();
   else if (act === 'sync') { await sincronizar(); render(); }
   else if (act === 'sair') sair();
+  else if (act === 'esqueci') esqueciSenha();
   else if (act === 'ir-conta') location.hash = '#/conta';
 });
 document.addEventListener('change', async (e) => {
@@ -493,6 +523,13 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'obs') { const cod = rota().a; clearTimeout(marcarFaixa.t); marcarFaixa.t = setTimeout(() => marcarFaixa(cod, !!S.exec[cod]?.feito, e.target.value), 700); }
 });
 document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'novasenha') {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (f.get('senha') !== f.get('senha2')) { alert('As duas senhas não são iguais.'); return; }
+    try { await salvarNovaSenha(String(f.get('senha'))); toast('Senha nova salva'); render(); } catch (er) { alert('Não foi possível salvar: ' + er.message); }
+    return;
+  }
   if (e.target.id !== 'login') return;
   e.preventDefault();
   const f = new FormData(e.target), b = $('button', e.target);
@@ -515,6 +552,7 @@ window.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTra
   S.pedidos = (await kvGet('pedidos')) || null;
   S.exec = (await kvGet('exec')) || {};
   usarClientes((await kvGet('clientes')) || null);
+  await lerLinkDoEmail();
   await migrarLogin();
   render();
   agendarSync(300);
