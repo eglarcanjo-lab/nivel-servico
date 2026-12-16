@@ -3,39 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Nível de Serviço</title>
+  <title>NS Execução</title>
   <meta name="theme-color" content="#0f766e">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="NS">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="NS Execução">
   <meta name="format-detection" content="telephone=no">
-  <link rel="stylesheet" href="styles.css?v=43">
+  <link rel="stylesheet" href="styles.css?v=50">
 </head>
 <body>
   <header class="top">
-    <div class="brand"><img src="icon.svg" alt=""><span>Nível de Serviço</span></div>
+    <div class="brand"><img src="icon.svg" alt=""><span>NS Execução</span></div>
     <nav class="nav" id="nav">
-      <a href="#/hoje" data-r="hoje"><span class="ico">▶️</span><span>Hoje</span></a>
-      <a href="#/agenda" data-r="agenda"><span class="ico">📅</span><span>Agenda</span></a>
-      <a href="#/pendencias" data-r="pendencias" class="dsk"><span class="ico">⚠️</span><span>Pendências</span></a>
-      <a href="#/relatorio" data-r="relatorio" class="dsk"><span class="ico">📊</span><span>Relatório</span></a>
-      <a href="#/clientes" data-r="clientes"><span class="ico">🎯</span><span>SPO</span></a>
-      <a href="#/promotores" data-r="promotores" class="dsk"><span class="ico">🛒</span><span>Promotores</span></a>
-      <a href="#/cadastros" data-r="cadastros" class="dsk"><span class="ico">⚙️</span><span>Cadastros</span></a>
-      <a href="#/mais" data-r="mais" class="mob"><span class="ico">☰</span><span>Mais</span></a>
+      <a href="#/rgb" data-r="rgb">RGB</a>
+      <a href="#/conta" data-r="conta">Conta</a>
     </nav>
-    <button class="sync" id="sync" data-act="ir-nuvem" hidden aria-label="Nuvem"></button>
-    <span class="net" id="net" title="Status da conexão"></span>
+    <button class="sync off" id="sync" data-act="ir-conta" type="button">Entrar</button>
   </header>
-  <div id="banner"></div>
   <main id="view" tabindex="-1"></main>
-  <dialog id="dlg"><form id="dlgform" novalidate></form></dialog>
-  <dialog id="viewer" aria-label="Foto"><img alt="Foto ampliada"></dialog>
+  <input type="file" id="arquivo" accept=".csv,text/csv" hidden>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=43"></script>
+  <script src="catalogo.js?v=50"></script>
+  <script src="app.js?v=50"></script>
 </body>
 </html>

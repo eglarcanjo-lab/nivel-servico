@@ -1,11 +1,10 @@
 // Service worker: o app abre e funciona sem internet.
-// Arquivos do app: vêm do cache na hora (mesmo sem sinal ou com sinal fraco) e são atualizados em segundo plano.
-// Cada versão nova muda o nome do CACHE: o aparelho baixa tudo de novo e o app recarrega uma vez.
-const CACHE = 'ns-v43';
-const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
+// Cada versão nova muda o nome do CACHE: o aparelho baixa tudo de novo e o app recarrega uma vez
+// (também apaga o cache do app anterior).
+const CACHE = 'nsx-v50';
+const ASSETS = ['./', 'index.html', 'styles.css', 'catalogo.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  // cache: 'reload' = ignora o cache HTTP do navegador e pega os arquivos novos do servidor
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
